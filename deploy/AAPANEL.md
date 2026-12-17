@@ -1,6 +1,6 @@
 # Deploying PhoText Local on aaPanel
 
-This guide sets up both the Python FastAPI backend (`127.0.0.1:8000`) and the Next.js frontend (`127.0.0.1:3001`) behind aaPanel's Nginx reverse proxy.
+This guide sets up both the Python FastAPI backend (`127.0.0.1:8000`) and the Next.js frontend (`127.0.0.1:3011`) behind aaPanel's Nginx reverse proxy.
 
 ## 1. Server Prerequisites (via aaPanel App Store & Terminal)
 - **Nginx** (installed via aaPanel)
@@ -44,14 +44,14 @@ pm2 startup
 Verify both services locally on the server:
 ```bash
 curl http://127.0.0.1:8000/health
-curl -I http://127.0.0.1:3001
+curl -I http://127.0.0.1:3011
 ```
 
 ## 4. Configure Nginx in aaPanel
 1. In aaPanel, go to **Website -> Add site** for your domain (PHP version: **Pure Static**).
 2. Open **Site Settings -> Config** and replace/add the `location` blocks from `deploy/nginx-aapanel.conf` inside `server { ... }`:
    - `/api/` and `/health` proxy to `http://127.0.0.1:8000`
-   - `/` proxies to `http://127.0.0.1:3001`
+   - `/` proxies to `http://127.0.0.1:3011`
    - `client_max_body_size 50M;` allows large image uploads.
 3. Enable SSL in **Site Settings -> SSL** (Let's Encrypt).
 

@@ -89,6 +89,8 @@ _DEFAULT_CORS_ORIGINS = [
     "http://127.0.0.1:3000",
     "http://localhost:3001",
     "http://127.0.0.1:3001",
+    "http://localhost:3011",
+    "http://127.0.0.1:3011",
 ]
 _EXTRA_CORS_ORIGINS = [
     origin.strip().rstrip("/")
