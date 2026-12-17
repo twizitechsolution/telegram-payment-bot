@@ -1,0 +1,23 @@
+# Python
+backend/.venv/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/tsconfig.tsbuildinfo
+*.log
+
+# Local automation runtime data & secrets
+backend/automation_data/config.json
+backend/automation_data/state.json
+automation/backup/
+automation/inbox/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
