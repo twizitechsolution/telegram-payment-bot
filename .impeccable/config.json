@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "roboto",
+        "createdAt": "2026-12-16T11:05:32.145Z",
+        "reason": "Canvas specimen font for matching uploaded raster text, not UI chrome"
+      }
+    ]
+  }
+}
