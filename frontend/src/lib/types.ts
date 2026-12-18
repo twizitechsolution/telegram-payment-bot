@@ -112,17 +112,33 @@ export type ScheduleMode = "quota" | "daily" | "interval" | "once";
 export type ProcessingMode = "single" | "dual";
 
 export interface QuotaRule {
-  time: string;
+  startTime: string;
+  endTime: string;
+  time?: string;
   count: number;
+  enabled?: boolean;
 }
 
 export interface QuotaRuleProgress {
+  ruleKey?: string;
+  startTime?: string;
+  endTime?: string;
   time: string;
   count: number;
+  enabled?: boolean;
+  intervalMinutes?: number;
   sent: number;
   remaining: number;
-  status: "done" | "active" | "queued" | "passed";
+  status: "done" | "active" | "queued" | "passed" | "disabled";
   nextTriggerAt: string | null;
+}
+
+export interface PoolItem {
+  id: number;
+  relPath: string;
+  filename: string;
+  tag: string;
+  usedInLoop: boolean;
 }
 
 export interface AutomationRunRecord {
@@ -131,9 +147,11 @@ export interface AutomationRunRecord {
   timestamp: string;
   sourceFile: string;
   sourceCategory?: string;
+  sourceImageId?: number | null;
   backupOriginalPath: string;
   secondarySourceFile?: string;
   secondarySourceRelPath?: string;
+  secondaryImageId?: number | null;
   editedPath: string;
   editedFile: string;
   updatedCount: number;
@@ -188,6 +206,8 @@ export interface AutomationStatus {
     categories?: Record<string, number>;
     applicationFiles?: string[];
     withdrawalFiles?: string[];
+    applicationItems?: PoolItem[];
+    withdrawalItems?: PoolItem[];
     nextFiles: string[];
     cycleRemainingCount: number;
     cycleNumber: number;

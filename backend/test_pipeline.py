@@ -1034,34 +1034,37 @@ def test_deadline_quota_auto_pacer_and_pool_endpoints(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(mgr, "run_next_queued_image", fast_run)
 
-    # First 5 triggers must all happen between 06:32 and 10:00
+    # First 5 triggers must all happen inside [00:00, 10:00)
     cur_t = start_dt
     for i in range(5):
         plan = mgr.compute_quota_plan(cur_t)
-        assert plan["activeRuleTime"] == "10:00"
+        assert plan["activeRuleTime"] == "00:00-10:00"
         next_dt = plan["nextTriggerDt"]
-        assert cur_t < next_dt < datetime(2026, 12, 18, 10, 0, 0)
-        assert asyncio.run(mgr.scheduler_tick(now=next_dt - timedelta(seconds=1))) is False
+        assert cur_t <= next_dt < datetime(2026, 12, 18, 10, 0, 0)
+        if next_dt > cur_t:
+            assert asyncio.run(mgr.scheduler_tick(now=next_dt - timedelta(seconds=1))) is False
         assert asyncio.run(mgr.scheduler_tick(now=next_dt)) is True
         cur_t = next_dt
 
     assert len([t for t in fired_times if t < datetime(2026, 12, 18, 10, 0, 0)]) == 5
 
     # Next 4 triggers pace cleanly inside [10:00, 12:00)
+    cur_t = max(cur_t, datetime(2026, 12, 18, 10, 0, 0))
     for i in range(4):
         plan = mgr.compute_quota_plan(cur_t)
-        assert plan["activeRuleTime"] == "12:00"
+        assert plan["activeRuleTime"] == "10:00-12:00"
         next_dt = plan["nextTriggerDt"]
-        assert datetime(2026, 12, 18, 10, 0, 0) < next_dt < datetime(2026, 12, 18, 12, 0, 0)
+        assert datetime(2026, 12, 18, 10, 0, 0) <= next_dt < datetime(2026, 12, 18, 12, 0, 0)
         assert asyncio.run(mgr.scheduler_tick(now=next_dt)) is True
         cur_t = next_dt
 
     # Next 3 triggers pace cleanly inside [12:00, 16:00)
+    cur_t = max(cur_t, datetime(2026, 12, 18, 12, 0, 0))
     for i in range(3):
         plan = mgr.compute_quota_plan(cur_t)
-        assert plan["activeRuleTime"] == "16:00"
+        assert plan["activeRuleTime"] == "12:00-16:00"
         next_dt = plan["nextTriggerDt"]
-        assert datetime(2026, 12, 18, 12, 0, 0) < next_dt < datetime(2026, 12, 18, 16, 0, 0)
+        assert datetime(2026, 12, 18, 12, 0, 0) <= next_dt < datetime(2026, 12, 18, 16, 0, 0)
         assert asyncio.run(mgr.scheduler_tick(now=next_dt)) is True
         cur_t = next_dt
 
@@ -1069,19 +1072,42 @@ def test_deadline_quota_auto_pacer_and_pool_endpoints(tmp_path: Path, monkeypatc
     assert len(fired_times) == 12
     assert asyncio.run(mgr.scheduler_tick(now=datetime(2026, 12, 18, 15, 59, 0))) is False
 
-    # Next morning resets cleanly to 0/5 for 10:00
+    # Next morning resets cleanly to 0/5 for 00:00-10:00
     next_morning = datetime(2026, 12, 19, 1, 0, 0)
     plan_tmw = mgr.compute_quota_plan(next_morning)
-    assert plan_tmw["activeRuleTime"] == "10:00"
+    assert plan_tmw["activeRuleTime"] == "00:00-10:00"
     assert plan_tmw["rules"][0]["sent"] == 0
 
-    # Telegram /quota command
+    # Telegram /quota command with start-end windows (e.g. 10:00-11:00=10 -> 6.0 min intervals)
     ctrl = TelegramBotController(mgr)
     asyncio.run(ctrl.process_update({
         "update_id": 200,
-        "message": {"from": {"id": 1111, "username": "owner"}, "chat": {"id": 1111}, "text": "/quota 09:30=2, 18:00=6"},
+        "message": {"from": {"id": 1111, "username": "owner"}, "chat": {"id": 1111}, "text": "/quota 10:00-11:00=10, 14:00-16:00=4"},
     }))
-    assert mgr.config["quotaRules"] == [{"time": "09:30", "count": 2}, {"time": "18:00", "count": 6}]
+    assert mgr.config["quotaRules"] == [
+        {"startTime": "10:00", "endTime": "11:00", "time": "11:00", "count": 10, "enabled": True},
+        {"startTime": "14:00", "endTime": "16:00", "time": "16:00", "count": 4, "enabled": True},
+    ]
+    win_plan = mgr.compute_quota_plan(datetime(2026, 12, 20, 10, 0, 0))
+    assert win_plan["rules"][0]["intervalMinutes"] == 6.0
+
+    # Non-repeating random rotation with image IDs across 2 full loops (no repeats inside loop or at boundary)
+    for k in range(2, 6):
+        (inbox / WITHDRAWAL_PAYMENT_CATEGORY / f"w_{k:02d}.jpg").write_bytes(pnb_src)
+    mgr.reset_cycle()
+    st_rot = mgr.get_public_status()
+    w_items = st_rot["queue"]["withdrawalItems"]
+    assert [it["id"] for it in w_items] == [1, 2, 3, 4, 5]
+    seen_loop_1: list[str] = []
+    for _ in range(5):
+        rem_list = mgr._sync_withdrawal_cycle_state(refill_if_empty=True)
+        picked = rem_list.pop(0)
+        mgr.state["withdrawalCycleRemainingFiles"] = rem_list
+        mgr.state["lastRun"] = {"secondarySourceRelPath": picked}
+        seen_loop_1.append(picked)
+    assert len(set(seen_loop_1)) == 5
+    rem_next = mgr._sync_withdrawal_cycle_state(refill_if_empty=True)
+    assert len(rem_next) == 5 and rem_next[0] != seen_loop_1[-1]
 
     # Line-wrapped date ("15-12-" / "2026") and duplicate summary card amount ("₹12,240")
     from smart_fields import build_smart_field_plan

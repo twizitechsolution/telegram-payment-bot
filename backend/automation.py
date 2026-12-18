@@ -237,45 +237,99 @@ def normalize_recipients(
     return out
 
 
+def _rule_key(start_time: str, end_time: str) -> str:
+    return f"{start_time}-{end_time}"
+
+
+def _time_to_minutes(hhmm: str) -> int:
+    hh, mm = (int(x) for x in hhmm.split(":"))
+    return hh * 60 + mm
+
+
 def normalize_quota_rules(raw_rules: Any) -> list[dict[str, Any]]:
-    """Parse deadline quota rules like [{'time': '10:00', 'count': 5}] or '10:00=5, 16:00=3'."""
-    parsed_items: list[tuple[str, int]] = []
+    """Parse Daily Schedule windows like [{'startTime': '10:00', 'endTime': '12:00', 'count': 10, 'enabled': True}].
+    Also accepts legacy {'time': '10:00', 'count': 5} or string '10:00-12:00=10, 14:00-16:00=5' / '10:00=5'.
+    """
+    parsed_items: list[dict[str, Any]] = []
     if isinstance(raw_rules, str):
         for chunk in [s.strip() for s in raw_rules.split(",") if s.strip()]:
-            m = re.fullmatch(
+            m_win = re.fullmatch(
+                r"([01]?\d|2[0-3]):([0-5]\d)\s*(?:-|to|–)\s*([01]?\d|2[0-3]):([0-5]\d)\s*(?:=|:|\s+|->|x)\s*(\d+)",
+                chunk,
+                flags=re.IGNORECASE,
+            )
+            if m_win:
+                st = f"{int(m_win.group(1)):02d}:{m_win.group(2)}"
+                et = f"{int(m_win.group(3)):02d}:{m_win.group(4)}"
+                cnt = int(m_win.group(5))
+                if _time_to_minutes(et) <= _time_to_minutes(st):
+                    raise ValueError(f"End time '{et}' must be after start time '{st}'.")
+                if cnt < 1 or cnt > 100:
+                    raise ValueError(f"Image count for {st}-{et} must be between 1 and 100.")
+                parsed_items.append({"startTime": st, "endTime": et, "count": cnt, "enabled": True})
+                continue
+
+            m_leg = re.fullmatch(
                 r"([01]?\d|2[0-3]):([0-5]\d)\s*(?:=|:|\s+|->|x)\s*(\d+)", chunk
             )
-            if not m:
+            if not m_leg:
                 raise ValueError(
-                    f"Invalid quota rule '{chunk}'. Use HH:MM=COUNT (e.g. 10:00=5, 16:00=3)."
+                    f"Invalid schedule '{chunk}'. Use START-END=COUNT (e.g. 10:00-12:00=10)."
                 )
-            hhmm = f"{int(m.group(1)):02d}:{m.group(2)}"
-            cnt = int(m.group(3))
-            if cnt < 1 or cnt > 50:
-                raise ValueError(f"Quota count for {hhmm} must be between 1 and 50.")
-            parsed_items.append((hhmm, cnt))
+            et = f"{int(m_leg.group(1)):02d}:{m_leg.group(2)}"
+            cnt = int(m_leg.group(3))
+            if cnt < 1 or cnt > 100:
+                raise ValueError(f"Image count for {et} must be between 1 and 100.")
+            parsed_items.append({"startTime": "", "endTime": et, "count": cnt, "enabled": True})
     elif isinstance(raw_rules, list):
         for item in raw_rules:
             if not isinstance(item, dict):
-                raise ValueError("Each quota rule must have 'time' and 'count'.")
-            raw_t = str(item.get("time") or "").strip()
-            mt = _TIME_SLOT_RE.match(raw_t)
-            if not mt:
+                raise ValueError("Each schedule rule must be an object.")
+            raw_st = str(item.get("startTime") or "").strip()
+            raw_et = str(item.get("endTime") or item.get("time") or "").strip()
+            mt_et = _TIME_SLOT_RE.match(raw_et)
+            if not mt_et:
                 raise ValueError(
-                    f"Invalid deadline time '{raw_t}'. Use 24h HH:MM format (e.g. 10:00)."
+                    f"Invalid end time '{raw_et}'. Use 24h HH:MM format (e.g. 12:00)."
                 )
-            hhmm = f"{int(mt.group(1)):02d}:{mt.group(2)}"
+            et = f"{int(mt_et.group(1)):02d}:{mt_et.group(2)}"
+            if raw_st:
+                mt_st = _TIME_SLOT_RE.match(raw_st)
+                if not mt_st:
+                    raise ValueError(
+                        f"Invalid start time '{raw_st}'. Use 24h HH:MM format (e.g. 10:00)."
+                    )
+                st = f"{int(mt_st.group(1)):02d}:{mt_st.group(2)}"
+                if _time_to_minutes(et) <= _time_to_minutes(st):
+                    raise ValueError(f"End time '{et}' must be after start time '{st}'.")
+            else:
+                st = ""
             cnt = int(item.get("count") or 0)
-            if cnt < 1 or cnt > 50:
-                raise ValueError(f"Quota count for {hhmm} must be between 1 and 50.")
-            parsed_items.append((hhmm, cnt))
+            if cnt < 1 or cnt > 100:
+                raise ValueError(f"Image count for {st or 'before '}{et} must be between 1 and 100.")
+            enabled = bool(item.get("enabled", True))
+            parsed_items.append({"startTime": st, "endTime": et, "count": cnt, "enabled": enabled})
     else:
-        raise ValueError("quotaRules must be a list of {time, count} rules or 'HH:MM=COUNT' string.")
+        raise ValueError("quotaRules must be a list of schedule windows or 'START-END=COUNT' string.")
 
-    by_time: dict[str, int] = {}
-    for hhmm, cnt in parsed_items:
-        by_time[hhmm] = cnt
-    return [{"time": t, "count": by_time[t]} for t in sorted(by_time)]
+    parsed_items.sort(key=lambda r: (r["endTime"], r["startTime"]))
+    prev_et = "00:00"
+    for r in parsed_items:
+        if not r["startTime"]:
+            r["startTime"] = prev_et if _time_to_minutes(prev_et) < _time_to_minutes(r["endTime"]) else "00:00"
+        prev_et = r["endTime"]
+
+    by_key: dict[str, dict[str, Any]] = {}
+    for r in parsed_items:
+        key = _rule_key(r["startTime"], r["endTime"])
+        by_key[key] = {
+            "startTime": r["startTime"],
+            "endTime": r["endTime"],
+            "time": r["endTime"],
+            "count": int(r["count"]),
+            "enabled": bool(r["enabled"]),
+        }
+    return [by_key[k] for k in sorted(by_key, key=lambda x: (by_key[x]["startTime"], by_key[x]["endTime"]))]
 
 
 def _mime_for_filename(filename: str) -> str:
@@ -296,8 +350,8 @@ def default_config() -> dict[str, Any]:
         "intervalMinutes": 60,
         "runAt": "",
         "quotaRules": [
-            {"time": "10:00", "count": 5},
-            {"time": "16:00", "count": 3},
+            {"startTime": "10:00", "endTime": "12:00", "time": "12:00", "count": 5, "enabled": True},
+            {"startTime": "12:00", "endTime": "16:00", "time": "16:00", "count": 4, "enabled": True},
         ],
         "inboxDir": str(DEFAULT_INBOX_DIR),
         "backupDir": str(DEFAULT_BACKUP_DIR),
@@ -686,14 +740,19 @@ class AutomationManager:
 
     def reset_cycle(self) -> dict[str, Any]:
         """Start a fresh shuffled cycle across all server reference images & Withdrawal dual loop."""
+        last_run = self.state.get("lastRun") or {}
+        last_src = last_run.get("sourceRelPath") or last_run.get("sourceFile")
         all_names = [self.pool_rel_name(p) for p in self.list_queued_files()]
         shuffled = list(all_names)
         if shuffled:
             _SYS_RNG.shuffle(shuffled)
+            if len(shuffled) > 1 and last_src and shuffled[0] == last_src:
+                shuffled[0], shuffled[-1] = shuffled[-1], shuffled[0]
             self.state["cycleNumber"] = int(self.state.get("cycleNumber") or 0) + 1
         self.state["knownPoolFiles"] = all_names
         self.state["cycleRemainingFiles"] = shuffled
 
+        last_w_src = last_run.get("secondarySourceRelPath") or last_run.get("secondarySourceFile")
         w_names = [
             self.pool_rel_name(p)
             for p in self.list_queued_files(category=WITHDRAWAL_PAYMENT_CATEGORY)
@@ -701,6 +760,8 @@ class AutomationManager:
         w_shuffled = list(w_names)
         if w_shuffled:
             _SYS_RNG.shuffle(w_shuffled)
+            if len(w_shuffled) > 1 and last_w_src and w_shuffled[0] == last_w_src:
+                w_shuffled[0], w_shuffled[-1] = w_shuffled[-1], w_shuffled[0]
             self.state["withdrawalCycleNumber"] = int(self.state.get("withdrawalCycleNumber") or 0) + 1
         self.state["withdrawalKnownPoolFiles"] = w_names
         self.state["withdrawalCycleRemainingFiles"] = w_shuffled
@@ -820,108 +881,133 @@ class AutomationManager:
             prog = {
                 "date": today_str,
                 "sentByTime": {},
+                "lastSentByRule": {},
                 "anchorIso": midnight.isoformat(timespec="seconds"),
             }
             self.state["quotaProgress"] = prog
         if not isinstance(prog.get("sentByTime"), dict):
             prog["sentByTime"] = {}
+        if not isinstance(prog.get("lastSentByRule"), dict):
+            prog["lastSentByRule"] = {}
         return prog
 
-    def _compute_rule_trigger_dt(
+    def _compute_window_trigger_dt(
         self,
-        anchor_dt: datetime,
-        deadline_dt: datetime,
-        remaining: int,
+        start_dt: datetime,
+        end_dt: datetime,
+        target_count: int,
+        sent: int,
+        last_sent_dt: datetime | None,
         cur: datetime,
     ) -> datetime:
-        """Compute next evenly-paced trigger inside [anchor_dt, deadline_dt - margin)."""
-        if remaining <= 0 or cur >= deadline_dt:
-            return deadline_dt
-        start_dt = min(anchor_dt, deadline_dt)
-        window_secs = max(0.0, (deadline_dt - start_dt).total_seconds())
-        margin_secs = min(120.0, max(20.0, round(window_secs * 0.05)))
-        end_dt = max(start_dt, deadline_dt - timedelta(seconds=margin_secs))
-        avail_secs = max(0.0, (end_dt - start_dt).total_seconds())
-        step_secs = avail_secs / float(remaining + 1)
-        planned = start_dt + timedelta(seconds=max(5.0, step_secs))
-        if planned > end_dt:
-            planned = end_dt
+        """Compute next evenly-divided trigger inside [start_dt, end_dt)."""
+        rem = max(0, target_count - sent)
+        if rem <= 0 or cur >= end_dt:
+            return end_dt
+        if cur < start_dt:
+            return start_dt
+        window_secs = max(60.0, (end_dt - start_dt).total_seconds())
+        nominal_step = window_secs / float(max(1, target_count))
+        if sent == 0 or last_sent_dt is None or last_sent_dt < start_dt:
+            return start_dt
+        remaining_secs = max(0.0, (end_dt - last_sent_dt).total_seconds())
+        step_secs = max(5.0, min(nominal_step, remaining_secs / float(rem)))
+        planned = last_sent_dt + timedelta(seconds=step_secs)
+        max_allowed = end_dt - timedelta(seconds=1)
+        if planned > max_allowed:
+            planned = max_allowed
         return planned
 
     def compute_quota_plan(self, now: datetime | None = None) -> dict[str, Any]:
-        """Return today's quota progress per deadline plus the active next trigger timestamp."""
+        """Return today's Daily Schedule progress per time window plus the active next trigger timestamp."""
         cur = now or datetime.now()
         rules = normalize_quota_rules(self.config.get("quotaRules") or [])
         prog = self._ensure_quota_progress(cur)
         sent_map: dict[str, int] = prog.get("sentByTime") or {}
+        last_sent_map: dict[str, str] = prog.get("lastSentByRule") or {}
         midnight = cur.replace(hour=0, minute=0, second=0, microsecond=0)
 
-        try:
-            anchor_dt = datetime.fromisoformat(str(prog.get("anchorIso") or ""))
-        except ValueError:
-            anchor_dt = midnight
-        if anchor_dt < midnight:
-            anchor_dt = midnight
-
         items: list[dict[str, Any]] = []
-        active_rule_time: str | None = None
+        active_rule_key: str | None = None
         next_trigger_dt: datetime | None = None
-        prev_deadline_dt = midnight
 
         for rule in rules:
-            hhmm = rule["time"]
+            st_str = rule["startTime"]
+            et_str = rule["endTime"]
+            r_key = _rule_key(st_str, et_str)
             target_count = int(rule["count"])
-            hh, mm = (int(x) for x in hhmm.split(":"))
-            deadline_dt = cur.replace(hour=hh, minute=mm, second=0, microsecond=0)
-            sent = min(target_count, max(0, int(sent_map.get(hhmm, 0))))
+            enabled = bool(rule.get("enabled", True))
+            sh, sm = (int(x) for x in st_str.split(":"))
+            eh, em = (int(x) for x in et_str.split(":"))
+            start_dt = cur.replace(hour=sh, minute=sm, second=0, microsecond=0)
+            end_dt = cur.replace(hour=eh, minute=em, second=0, microsecond=0)
+            window_mins = max(1, int(round((end_dt - start_dt).total_seconds() / 60.0)))
+            interval_mins = round(window_mins / float(max(1, target_count)), 1)
+
+            raw_sent = sent_map.get(r_key, sent_map.get(et_str, 0))
+            sent = min(target_count, max(0, int(raw_sent)))
             rem = max(0, target_count - sent)
 
+            last_sent_dt: datetime | None = None
+            raw_last_iso = last_sent_map.get(r_key)
+            if raw_last_iso:
+                try:
+                    last_sent_dt = datetime.fromisoformat(str(raw_last_iso))
+                except ValueError:
+                    last_sent_dt = None
+
             slot_next_iso: str | None = None
-            if rem == 0:
+            if not enabled:
+                status = "disabled"
+            elif rem == 0:
                 status = "done"
-            elif cur >= deadline_dt:
+            elif cur >= end_dt:
                 status = "passed"
-            elif next_trigger_dt is None:
-                status = "active"
-                eff_anchor = max(anchor_dt, prev_deadline_dt)
-                trigger_dt = self._compute_rule_trigger_dt(eff_anchor, deadline_dt, rem, cur)
+            elif cur >= start_dt:
+                trigger_dt = self._compute_window_trigger_dt(
+                    start_dt, end_dt, target_count, sent, last_sent_dt, cur
+                )
                 if cur >= trigger_dt:
                     trigger_dt = cur
-                next_trigger_dt = trigger_dt
-                active_rule_time = hhmm
+                status = "active"
+                if next_trigger_dt is None or trigger_dt < next_trigger_dt:
+                    next_trigger_dt = trigger_dt
+                    active_rule_key = r_key
                 slot_next_iso = trigger_dt.strftime("%Y-%m-%d %H:%M:%S")
             else:
                 status = "queued"
-                eff_anchor = max(cur, prev_deadline_dt)
-                trigger_dt = self._compute_rule_trigger_dt(eff_anchor, deadline_dt, rem, cur)
-                slot_next_iso = trigger_dt.strftime("%Y-%m-%d %H:%M:%S")
+                slot_next_iso = start_dt.strftime("%Y-%m-%d %H:%M:%S")
+                if next_trigger_dt is None or start_dt < next_trigger_dt:
+                    next_trigger_dt = start_dt
 
             items.append(
                 {
-                    "time": hhmm,
+                    "ruleKey": r_key,
+                    "startTime": st_str,
+                    "endTime": et_str,
+                    "time": et_str,
                     "count": target_count,
+                    "enabled": enabled,
+                    "intervalMinutes": interval_mins,
                     "sent": sent,
                     "remaining": rem,
                     "status": status,
                     "nextTriggerAt": slot_next_iso,
                 }
             )
-            prev_deadline_dt = deadline_dt
 
-        # If all today's slots completed or passed, show tomorrow's first slot next trigger
-        if next_trigger_dt is None and rules:
+        # If all enabled today's windows completed or passed, show tomorrow's first enabled window start
+        enabled_rules = [r for r in rules if bool(r.get("enabled", True))]
+        if next_trigger_dt is None and enabled_rules:
             tomorrow_midnight = midnight + timedelta(days=1)
-            r0 = rules[0]
-            hh0, mm0 = (int(x) for x in r0["time"].split(":"))
-            t_deadline = tomorrow_midnight.replace(hour=hh0, minute=mm0, second=0, microsecond=0)
-            next_trigger_dt = self._compute_rule_trigger_dt(
-                tomorrow_midnight, t_deadline, int(r0["count"]), tomorrow_midnight
-            )
+            r0 = enabled_rules[0]
+            sh0, sm0 = (int(x) for x in r0["startTime"].split(":"))
+            next_trigger_dt = tomorrow_midnight.replace(hour=sh0, minute=sm0, second=0, microsecond=0)
 
         return {
             "date": prog["date"],
+            "activeRuleTime": active_rule_key,
             "rules": items,
-            "activeRuleTime": active_rule_time,
             "nextTriggerDt": next_trigger_dt,
         }
 
@@ -980,6 +1066,31 @@ class AutomationManager:
         if p_mode not in ("single", "dual"):
             p_mode = "dual"
         quota_plan = self.compute_quota_plan(now_dt)
+        app_rels = [self.pool_rel_name(p) for p in app_files]
+        withd_rels = [self.pool_rel_name(p) for p in withd_files]
+        rem_set = set(remaining)
+        w_rem_set = set(w_remaining)
+        app_items = [
+            {
+                "id": idx + 1,
+                "relPath": rel,
+                "filename": Path(rel).name,
+                "tag": file_tag(rel),
+                "usedInLoop": rel not in rem_set,
+            }
+            for idx, rel in enumerate(app_rels)
+        ]
+        withd_items = [
+            {
+                "id": idx + 1,
+                "relPath": rel,
+                "filename": Path(rel).name,
+                "tag": file_tag(rel),
+                "usedInLoop": rel not in w_rem_set,
+            }
+            for idx, rel in enumerate(withd_rels)
+        ]
+        normalized_rules = normalize_quota_rules(self.config.get("quotaRules") or [])
         return {
             "config": {
                 "enabled": bool(self.config.get("enabled")),
@@ -990,7 +1101,7 @@ class AutomationManager:
                 "triggerTimes": self.config.get("triggerTimes", ["09:00"]),
                 "intervalMinutes": int(self.config.get("intervalMinutes", 60)),
                 "runAt": self.config.get("runAt", ""),
-                "quotaRules": self.config.get("quotaRules", []),
+                "quotaRules": normalized_rules,
                 "inboxDir": self.config["inboxDir"],
                 "backupDir": self.config["backupDir"],
                 "telegramChatId": target_uid,
@@ -1010,8 +1121,10 @@ class AutomationManager:
             "queue": {
                 "count": len(queued),
                 "categories": self.category_counts(),
-                "applicationFiles": [self.pool_rel_name(p) for p in app_files],
-                "withdrawalFiles": [self.pool_rel_name(p) for p in withd_files],
+                "applicationFiles": app_rels,
+                "withdrawalFiles": withd_rels,
+                "applicationItems": app_items,
+                "withdrawalItems": withd_items,
                 "nextFiles": [self.pool_rel_name(p) for p in queued[:10]],
                 "cycleRemainingCount": len(remaining),
                 "cycleNumber": int(self.state.get("cycleNumber") or 0),
@@ -1143,6 +1256,7 @@ class AutomationManager:
         prog = self._ensure_quota_progress(now_dt)
         if payload.get("resetQuotaProgress"):
             prog["sentByTime"] = {}
+            prog["lastSentByRule"] = {}
             prog["anchorIso"] = now_dt.isoformat(timespec="seconds")
         elif "quotaRules" in payload or (mode == "quota" and prev_mode != "quota"):
             # Anchor at now when configuring new rules mid-day so remaining items pace cleanly ahead of deadlines
@@ -1586,7 +1700,11 @@ class AutomationManager:
                 cred_disp = dual_out.get("creditedDisplay") or "auto"
                 amt_summary = f"Credited: {cred_disp}"
                 w_cycle = int(self.state.get("withdrawalCycleNumber") or 1)
-                w_total = len(self.list_queued_files(category=WITHDRAWAL_PAYMENT_CATEGORY))
+                w_all_rels = [self.pool_rel_name(p) for p in self.list_queued_files(category=WITHDRAWAL_PAYMENT_CATEGORY)]
+                w_total = len(w_all_rels)
+                w_image_id = (w_all_rels.index(w_rel) + 1) if w_rel in w_all_rels else None
+                app_all_rels = [self.pool_rel_name(p) for p in self.list_queued_files(category=APP_PAYMENT_CATEGORY)]
+                app_image_id = (app_all_rels.index(app_rel) + 1) if app_rel in app_all_rels else None
                 caption = (
                     "Payment Proof\n"
                     f"Date: {date_summary} · Time: {time_summary}\n"
@@ -1606,11 +1724,13 @@ class AutomationManager:
                     "timestamp": current_dt.strftime("%Y-%m-%d %H:%M:%S"),
                     "sourceFile": app_path.name,
                     "sourceRelPath": app_rel,
+                    "sourceImageId": app_image_id,
                     "sourceCategory": APP_PAYMENT_CATEGORY,
                     "sourcePath": str(app_path),
                     "backupOriginalPath": str(app_path),
                     "secondarySourceFile": withd_path.name,
                     "secondarySourceRelPath": w_rel,
+                    "secondaryImageId": w_image_id,
                     "secondarySourceCategory": WITHDRAWAL_PAYMENT_CATEGORY,
                     "secondarySourcePath": str(withd_path),
                     "editedPath": str(edited_path),
@@ -1800,6 +1920,8 @@ class AutomationManager:
             prog = self._ensure_quota_progress(cur)
             sent_map = prog["sentByTime"]
             sent_map[quota_rule_hit] = int(sent_map.get(quota_rule_hit, 0)) + 1
+            last_sent_map = prog.setdefault("lastSentByRule", {})
+            last_sent_map[quota_rule_hit] = cur.isoformat(timespec="seconds")
             prog["anchorIso"] = cur.isoformat(timespec="seconds")
         if slot_marker:
             self.state["lastTriggeredSlot"] = slot_marker

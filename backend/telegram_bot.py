@@ -25,8 +25,8 @@ _BOT_COMMANDS = [
     {"command": "menu", "description": "Open admin panel"},
     {"command": "upload", "description": "Upload images"},
     {"command": "images", "description": "View or delete images"},
-    {"command": "schedule", "description": "Quotas, daily time, or timer"},
-    {"command": "quota", "description": "Set deadline image quotas"},
+    {"command": "schedule", "description": "Daily schedule, time, or timer"},
+    {"command": "quota", "description": "Set daily schedule windows"},
     {"command": "run", "description": "Send test proof now"},
     {"command": "setuser", "description": "Set primary recipient"},
     {"command": "adduser", "description": "Add recipient slot"},
@@ -56,8 +56,14 @@ def _sched_summary(cfg: dict[str, Any]) -> str:
     if mode == "quota":
         rules = cfg.get("quotaRules") or []
         if not rules:
-            return "Quotas (none)"
-        return "Quotas " + ", ".join(f"{r['time']}×{r['count']}" for r in rules)
+            return "Daily Schedule (none)"
+        parts = []
+        for r in rules:
+            st = r.get("startTime") or "00:00"
+            et = r.get("endTime") or r.get("time") or "23:59"
+            state = "" if r.get("enabled", True) else " [OFF]"
+            parts.append(f"{st}-{et}×{r['count']}{state}")
+        return "Daily Schedule " + ", ".join(parts)
     if mode == "daily":
         return f"Daily {', '.join(cfg['triggerTimes'])}"
     if mode == "interval":
@@ -134,7 +140,14 @@ def _format_schedule_text(status: dict[str, Any]) -> str:
     if cfg.get("scheduleMode") == "quota":
         qp_rules = (status.get("quotaPlan") or {}).get("rules") or []
         if qp_rules:
-            prog_bits = [f"{r['time']}: {r['sent']}/{r['count']}" for r in qp_rules]
+            prog_bits = []
+            for r in qp_rules:
+                st = r.get("startTime") or "00:00"
+                et = r.get("endTime") or r.get("time") or ""
+                if not r.get("enabled", True):
+                    prog_bits.append(f"{st}-{et}: OFF")
+                else:
+                    prog_bits.append(f"{st}-{et}: {r['sent']}/{r['count']}")
             lines.append("Today: " + " | ".join(prog_bits))
     return "\n".join(lines)
 
@@ -167,7 +180,7 @@ def _build_schedule_menu(status: dict[str, Any]) -> dict[str, Any]:
     return {
         "inline_keyboard": [
             [
-                {"text": "Deadline Quotas", "callback_data": "cb:ask_quota"},
+                {"text": "Daily Schedule", "callback_data": "cb:ask_quota"},
                 {"text": "Set Daily Time", "callback_data": "cb:ask_time"},
             ],
             [
@@ -904,7 +917,7 @@ class TelegramBotController:
                 self._set_pending(user_id, "await_quota")
                 await self._send_text(
                     chat_id,
-                    "Send deadline quota targets (HH:MM=COUNT)\nExample: 10:00=5, 12:00=4, 16:00=3",
+                    "Send daily schedule windows (START-END=COUNT)\nExample: 10:00-12:00=10, 14:00-16:00=5",
                     reply_markup=_CANCEL_KB,
                 )
             elif data == "cb:ask_time":
@@ -1136,7 +1149,7 @@ class TelegramBotController:
                 await self._send_menu(chat_id, prefix=f"Mode: {chosen.upper()}")
             elif cmd == "/quota":
                 if not arg:
-                    raise ValueError("Usage: /quota 10:00=5, 16:00=3")
+                    raise ValueError("Usage: /quota 10:00-12:00=10, 14:00-16:00=5")
                 note = await self._execute_config_action("quota", arg, user_id, chat_id)
                 await self._send_menu(chat_id, prefix=note)
             elif cmd == "/settime":

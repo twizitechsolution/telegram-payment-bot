@@ -175,11 +175,12 @@ export default function PhoTextWorkspace() {
   const [autoIntervalMins, setAutoIntervalMins] = useState<number>(60);
   const [autoRunAt, setAutoRunAt] = useState<string>("");
   const [autoQuotaRules, setAutoQuotaRules] = useState<QuotaRule[]>([
-    { time: "10:00", count: 5 },
-    { time: "16:00", count: 3 },
+    { startTime: "10:00", endTime: "12:00", time: "12:00", count: 5, enabled: true },
+    { startTime: "12:00", endTime: "16:00", time: "16:00", count: 4, enabled: true },
   ]);
-  const [newQuotaTime, setNewQuotaTime] = useState<string>("12:00");
-  const [newQuotaCount, setNewQuotaCount] = useState<number>(4);
+  const [newQuotaStartTime, setNewQuotaStartTime] = useState<string>("10:00");
+  const [newQuotaEndTime, setNewQuotaEndTime] = useState<string>("12:00");
+  const [newQuotaCount, setNewQuotaCount] = useState<number>(10);
   const [autoInboxDir, setAutoInboxDir] = useState<string>("");
   const [autoBackupDir, setAutoBackupDir] = useState<string>("");
   const [autoTelegramToken, setAutoTelegramToken] = useState<string>("");
@@ -1058,32 +1059,59 @@ export default function PhoTextWorkspace() {
   };
 
   const handleAddQuotaRule = async () => {
-    if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(newQuotaTime.trim())) {
-      appSlot.setErrorMsg("Enter a valid 24h deadline time like 10:00 or 16:00.");
+    const timeRe = /^([01]?\d|2[0-3]):[0-5]\d$/;
+    if (!timeRe.test(newQuotaStartTime.trim()) || !timeRe.test(newQuotaEndTime.trim())) {
+      appSlot.setErrorMsg("Enter valid 24h start and end times like 10:00 and 12:00.");
       return;
     }
-    const [hh, mm] = newQuotaTime.trim().split(":");
-    const normTime = `${String(Number(hh)).padStart(2, "0")}:${mm}`;
-    const count = Math.max(1, Math.min(50, Math.round(Number(newQuotaCount) || 1)));
+    const [sh, sm] = newQuotaStartTime.trim().split(":");
+    const [eh, em] = newQuotaEndTime.trim().split(":");
+    const startTime = `${String(Number(sh)).padStart(2, "0")}:${sm}`;
+    const endTime = `${String(Number(eh)).padStart(2, "0")}:${em}`;
+    if (Number(eh) * 60 + Number(em) <= Number(sh) * 60 + Number(sm)) {
+      appSlot.setErrorMsg("End time must be after start time (e.g. 10:00 to 12:00).");
+      return;
+    }
+    const count = Math.max(1, Math.min(100, Math.round(Number(newQuotaCount) || 1)));
+    const key = `${startTime}-${endTime}`;
     const merged = [
-      ...autoQuotaRules.filter((r) => r.time !== normTime),
-      { time: normTime, count },
-    ].sort((a, b) => a.time.localeCompare(b.time));
+      ...autoQuotaRules.filter((r) => `${r.startTime || "00:00"}-${r.endTime || r.time}` !== key),
+      { startTime, endTime, time: endTime, count, enabled: true },
+    ].sort((a, b) =>
+      `${a.startTime || "00:00"}-${a.endTime || a.time}`.localeCompare(
+        `${b.startTime || "00:00"}-${b.endTime || b.time}`
+      )
+    );
     setAutoQuotaRules(merged);
     await persistConfigPatch(
       { scheduleMode: "quota", quotaRules: merged },
-      `Added quota: ${count} before ${normTime}.`
+      `Added schedule: ${startTime} → ${endTime} (${count} images).`
     );
     setAutoMode("quota");
   };
 
-  const handleRemoveQuotaRule = async (time: string) => {
-    const next = autoQuotaRules.filter((r) => r.time !== time);
+  const handleToggleQuotaRule = async (ruleKey: string, nextEnabled: boolean) => {
+    const next = autoQuotaRules.map((r) =>
+      `${r.startTime || "00:00"}-${r.endTime || r.time}` === ruleKey
+        ? { ...r, enabled: nextEnabled }
+        : r
+    );
+    setAutoQuotaRules(next);
+    await persistConfigPatch(
+      { scheduleMode: "quota", quotaRules: next },
+      `Schedule ${ruleKey} ${nextEnabled ? "activated" : "paused"}.`
+    );
+  };
+
+  const handleRemoveQuotaRule = async (ruleKey: string) => {
+    const next = autoQuotaRules.filter(
+      (r) => `${r.startTime || "00:00"}-${r.endTime || r.time}` !== ruleKey
+    );
     setAutoQuotaRules(next);
     if (next.length > 0) {
       await persistConfigPatch(
         { scheduleMode: "quota", quotaRules: next },
-        `Removed ${time} target.`
+        `Removed ${ruleKey} schedule.`
       );
     }
   };
@@ -1848,13 +1876,29 @@ export default function PhoTextWorkspace() {
                   <p className="smart-field-empty">No Application Payment images yet.</p>
                 ) : (
                   <div className="folder-file-list">
-                    {(autoStatus?.queue.applicationFiles ?? []).map((rel) => {
+                    {(
+                      autoStatus?.queue.applicationItems ??
+                      (autoStatus?.queue.applicationFiles ?? []).map((rel, i) => ({
+                        id: i + 1,
+                        relPath: rel,
+                        filename: rel.split("/").pop() || rel,
+                        tag: rel,
+                        usedInLoop: false,
+                      }))
+                    ).map((item) => {
+                      const rel = item.relPath;
                       const isFixed =
                         autoStatus?.config.resolvedFixedAppFile === rel ||
                         autoFixedAppFile === rel;
-                      const fname = rel.split("/").pop() || rel;
+                      const fname = item.filename;
                       return (
                         <div key={rel} className="folder-file-row">
+                          <span
+                            className="status-pill"
+                            style={{ minWidth: 32, textAlign: "center", fontWeight: 700 }}
+                          >
+                            #{item.id}
+                          </span>
                           <img
                             src={`${API_BASE}/api/automation/pool-image?file=${encodeURIComponent(rel)}`}
                             alt={fname}
@@ -1935,10 +1979,26 @@ export default function PhoTextWorkspace() {
                   <p className="smart-field-empty">No Withdrawal Payment images yet.</p>
                 ) : (
                   <div className="folder-file-list">
-                    {(autoStatus?.queue.withdrawalFiles ?? []).map((rel) => {
-                      const fname = rel.split("/").pop() || rel;
+                    {(
+                      autoStatus?.queue.withdrawalItems ??
+                      (autoStatus?.queue.withdrawalFiles ?? []).map((rel, i) => ({
+                        id: i + 1,
+                        relPath: rel,
+                        filename: rel.split("/").pop() || rel,
+                        tag: rel,
+                        usedInLoop: false,
+                      }))
+                    ).map((item) => {
+                      const rel = item.relPath;
+                      const fname = item.filename;
                       return (
                         <div key={rel} className="folder-file-row">
+                          <span
+                            className="status-pill"
+                            style={{ minWidth: 32, textAlign: "center", fontWeight: 700 }}
+                          >
+                            #{item.id}
+                          </span>
                           <img
                             src={`${API_BASE}/api/automation/pool-image?file=${encodeURIComponent(rel)}`}
                             alt={fname}
@@ -1946,6 +2006,17 @@ export default function PhoTextWorkspace() {
                           />
                           <span className="folder-file-name" title={fname}>
                             {fname}
+                          </span>
+                          <span
+                            className={`status-pill ${item.usedInLoop ? "" : "status-ready"}`}
+                            style={{ fontSize: 10 }}
+                            title={
+                              item.usedInLoop
+                                ? "Already sent in current loop"
+                                : "Remaining in current loop"
+                            }
+                          >
+                            {item.usedInLoop ? "Used" : "In Loop"}
                           </span>
                           <button
                             type="button"
@@ -2009,7 +2080,7 @@ export default function PhoTextWorkspace() {
                     value={autoMode}
                     onChange={(e) => setAutoMode(e.target.value as ScheduleMode)}
                   >
-                    <option value="quota">Deadline Quotas (Auto-Paced)</option>
+                    <option value="quota">Daily Schedule</option>
                     <option value="daily">Daily at fixed time(s)</option>
                     <option value="interval">Every N minutes</option>
                     <option value="once">One-time date &amp; time</option>
@@ -2060,7 +2131,7 @@ export default function PhoTextWorkspace() {
                 <div className="folder-card-head">
                   <h3 className="auto-group-title">
                     <Clock size={13} />
-                    <span>Deadline Quotas (Auto-Paced Daily)</span>
+                    <span>Daily Schedule (Auto-Divided)</span>
                   </h3>
                   <button
                     type="button"
@@ -2074,30 +2145,57 @@ export default function PhoTextWorkspace() {
                 </div>
                 <div className="quota-list">
                   {autoQuotaRules.map((rule) => {
+                    const st = rule.startTime || "00:00";
+                    const et = rule.endTime || rule.time || "23:59";
+                    const rKey = `${st}-${et}`;
+                    const isEnabled = rule.enabled !== false;
                     const live = autoStatus?.quotaPlan?.rules.find(
-                      (p) => p.time === rule.time
+                      (p) => (p.ruleKey ? p.ruleKey === rKey : p.time === et)
                     );
-                    const stateNote = live
-                      ? live.status === "done"
-                        ? `${live.sent}/${live.count} done`
-                        : live.status === "passed"
-                          ? `${live.sent}/${live.count} passed`
-                          : live.nextTriggerAt
-                            ? `${live.sent}/${live.count} · next ${live.nextTriggerAt.slice(11, 16)}`
-                            : `${live.sent}/${live.count}`
-                      : `0/${rule.count}`;
+                    const [sh, sm] = st.split(":").map(Number);
+                    const [eh, em] = et.split(":").map(Number);
+                    const winMins = Math.max(1, (eh * 60 + em) - (sh * 60 + sm));
+                    const everyMins =
+                      live?.intervalMinutes ??
+                      Math.round((winMins / Math.max(1, rule.count)) * 10) / 10;
+                    const stateNote = !isEnabled
+                      ? "Inactive"
+                      : live
+                        ? live.status === "done"
+                          ? `${live.sent}/${live.count} done`
+                          : live.status === "passed"
+                            ? `${live.sent}/${live.count} passed`
+                            : live.nextTriggerAt
+                              ? `${live.sent}/${live.count} · next ${live.nextTriggerAt.slice(11, 16)}`
+                              : `${live.sent}/${live.count}`
+                        : `0/${rule.count}`;
                     return (
-                      <div key={rule.time} className="quota-row">
-                        <span style={{ fontWeight: 600 }}>Before {rule.time}</span>
-                        <span className="section-meta">→ {rule.count} image(s)</span>
-                        <span className="status-pill status-ready" style={{ marginLeft: "auto" }}>
+                      <div key={rKey} className="quota-row">
+                        <input
+                          type="checkbox"
+                          aria-label={`Toggle schedule ${rKey}`}
+                          checked={isEnabled}
+                          onChange={(e) => void handleToggleQuotaRule(rKey, e.target.checked)}
+                          disabled={autoBusy}
+                          title={isEnabled ? "Active (click to pause)" : "Inactive (click to activate)"}
+                        />
+                        <span style={{ fontWeight: 600, opacity: isEnabled ? 1 : 0.55 }}>
+                          {st} → {et}
+                        </span>
+                        <span className="section-meta">
+                          {rule.count} img ({everyMins}m)
+                        </span>
+                        <span
+                          className={`status-pill ${isEnabled ? "status-ready" : ""}`}
+                          style={{ marginLeft: "auto" }}
+                        >
                           {stateNote}
                         </span>
                         <button
                           type="button"
                           className="icon-btn"
-                          aria-label={`Remove quota ${rule.time}`}
-                          onClick={() => void handleRemoveQuotaRule(rule.time)}
+                          aria-label={`Remove schedule ${rKey}`}
+                          onClick={() => void handleRemoveQuotaRule(rKey)}
                           disabled={autoBusy || autoQuotaRules.length <= 1}
                         >
                           <Trash2 size={12} />
@@ -2109,22 +2207,31 @@ export default function PhoTextWorkspace() {
                 <div className="auto-inline" style={{ marginTop: 4 }}>
                   <input
                     type="time"
-                    aria-label="New quota deadline time"
+                    aria-label="Schedule start time"
                     className="text-input"
-                    style={{ width: 115 }}
-                    value={newQuotaTime}
-                    onChange={(e) => setNewQuotaTime(e.target.value)}
+                    style={{ width: 105 }}
+                    value={newQuotaStartTime}
+                    onChange={(e) => setNewQuotaStartTime(e.target.value)}
+                  />
+                  <span className="section-meta">to</span>
+                  <input
+                    type="time"
+                    aria-label="Schedule end time"
+                    className="text-input"
+                    style={{ width: 105 }}
+                    value={newQuotaEndTime}
+                    onChange={(e) => setNewQuotaEndTime(e.target.value)}
                   />
                   <input
                     type="number"
-                    aria-label="New quota image count"
+                    aria-label="Schedule image count"
                     min={1}
-                    max={50}
+                    max={100}
                     className="text-input"
-                    style={{ width: 72 }}
+                    style={{ width: 64 }}
                     value={newQuotaCount}
                     onChange={(e) =>
-                      setNewQuotaCount(Math.max(1, Math.min(50, Number(e.target.value) || 1)))
+                      setNewQuotaCount(Math.max(1, Math.min(100, Number(e.target.value) || 1)))
                     }
                   />
                   <button
@@ -2135,7 +2242,7 @@ export default function PhoTextWorkspace() {
                     disabled={autoBusy}
                   >
                     <Plus size={12} />
-                    <span>Add Quota</span>
+                    <span>Add Schedule</span>
                   </button>
                 </div>
               </div>
