@@ -1,0 +1,18 @@
+# Dependencies & virtualenvs
+node_modules/
+backend/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Next.js build output
+frontend/.next/
+frontend/out/
+frontend/tsconfig.tsbuildinfo
+
+# Local editor/dev artifacts
+.impeccable/
+.env
+.env.local
+*.log

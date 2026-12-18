@@ -1,0 +1,43 @@
+{
+  "enabled": false,
+  "scheduleMode": "quota",
+  "triggerTimes": [
+    "09:30",
+    "17:30"
+  ],
+  "intervalMinutes": 30,
+  "runAt": "",
+  "quotaRules": [
+    {
+      "time": "10:00",
+      "count": 5
+    },
+    {
+      "time": "12:00",
+      "count": 4
+    },
+    {
+      "time": "16:00",
+      "count": 3
+    }
+  ],
+  "inboxDir": "C:\\Users\\beher\\Desktop\\Project\\tel payment\\automation\\inbox",
+  "backupDir": "C:\\Users\\beher\\Desktop\\Project\\tel payment\\automation\\backup",
+  "processingMode": "dual",
+  "fixedApplicationFile": "",
+  "telegramBotToken": "9231168134:AAE_TZad59Jctnv9mLiHzbaEhc08oxAjUA4",
+  "telegramChatId": "1390564687",
+  "targetUserId": "1390564687",
+  "targetUsername": "@Go_Pay_support",
+  "recipients": [
+    {
+      "userId": "1390564687",
+      "username": "@Go_Pay_support",
+      "enabled": true
+    }
+  ],
+  "adminUserIds": [
+    "5345600234"
+  ],
+  "autoLoadInUi": true
+}
