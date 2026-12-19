@@ -282,3 +282,27 @@ test("joins line-wrapped DMY dates and syncs duplicate notification summary card
   assert.equal(plan.regionTextUpdates.get("r2"), "2026 18:54:24 by Om Pal thru UPI. Aval Bal");
   assert.equal(plan.regionTextUpdates.get("r8"), "₹13,558");
 });
+
+test("keeps all generated amounts strictly below 50,000", () => {
+  for (let i = 0; i < 25; i++) {
+    const g = generateRandomSameDigitAmount("99,876.50");
+    const val = Number(g.replace(/,/g, ""));
+    assert.ok(val < 50000, `Expected < 50000, got ${g}`);
+  }
+  const regions = [
+    { region: { id: "a1", text: "Bank Withdrawal", x: 40, y: 100, width: 140, height: 20 }, text: "Bank Withdrawal" },
+    { region: { id: "a2", text: "-₹85,432.00", x: 260, y: 100, width: 130, height: 24 }, text: "-₹85,432.00" },
+    { region: { id: "a3", text: "Requested", x: 40, y: 180, width: 100, height: 18 }, text: "Requested" },
+    { region: { id: "a4", text: "₹85,432.00", x: 40, y: 210, width: 110, height: 20 }, text: "₹85,432.00" },
+    { region: { id: "a5", text: "Fee (10%)", x: 200, y: 180, width: 80, height: 18 }, text: "Fee (10%)" },
+    { region: { id: "a6", text: "-₹8,543.20", x: 200, y: 210, width: 100, height: 20 }, text: "-₹8,543.20" },
+    { region: { id: "a7", text: "Credited", x: 350, y: 180, width: 80, height: 18 }, text: "Credited" },
+    { region: { id: "a8", text: "₹76,888.80", x: 350, y: 210, width: 110, height: 20 }, text: "₹76,888.80" },
+  ];
+  const linked = computeLinkedWithdrawalUpdates(regions, { rng: () => 0.99 });
+  assert.ok(linked);
+  for (const meta of linked.metaByRegionId.values()) {
+    const num = Number(meta.current.replace(/,/g, ""));
+    assert.ok(num < 50000, `Expected linked amount < 50000, got ${meta.current}`);
+  }
+});

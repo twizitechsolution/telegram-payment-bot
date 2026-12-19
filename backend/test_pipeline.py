@@ -1292,5 +1292,36 @@ def test_multi_recipient_slots_broadcast_and_bot_commands(tmp_path: Path) -> Non
     assert mgr.config["recipients"][1]["userId"] == "-100999"
 
 
+def test_under_50k_amount_cap_and_dual_5_to_10_min_gap() -> None:
+    """Verify all generated amounts stay strictly < 50,000 and dual proofs keep a 5-10 min gap across AM/PM."""
+    import random
+    from datetime import datetime
+    from smart_fields import build_smart_field_plan, generate_random_same_digit_amount, _parse_amount_cents
+    from auto_renderer import process_dual_images_headless
+
+    rng = random.Random(42)
+    for _ in range(30):
+        gen = generate_random_same_digit_amount("85,432.00", rng=rng)
+        cents = _parse_amount_cents(gen)
+        assert cents is not None and cents < 5000000, f"Expected < 50,000, got {gen}"
+
+    repo_root = Path(__file__).resolve().parent.parent
+    app_src = (repo_root / "automation" / "inbox" / "Application Payment" / "app_account_records_01.jpg").read_bytes()
+    pnb_src = (repo_root / "automation" / "inbox" / "Withdrawal Payment" / "pnb_sms_01.jpg").read_bytes()
+
+    # Withdrawal at 12:03 PM -> App must be 11:53 AM .. 11:58 AM (5-10m earlier, AM vs PM)
+    noon_dt = datetime(2026, 12, 19, 12, 3, 20)
+    dual = process_dual_images_headless(app_src, pnb_src, now=noon_dt, rng=random.Random(7))
+    app_dt = datetime.strptime(dual["appTimestamp"], "%Y-%m-%d %H:%M:%S")
+    w_dt = datetime.strptime(dual["withdrawalTimestamp"], "%Y-%m-%d %H:%M:%S")
+    diff_secs = (w_dt - app_dt).total_seconds()
+    assert 300 <= diff_secs <= 600, f"Expected 5-10 min gap, got {diff_secs}s"
+    assert app_dt.hour == 11 and w_dt.hour == 12
+    assert any("AM" in t["current"] for t in dual["appPlan"]["times"])
+    assert all((_parse_amount_cents(a["current"]) or 0) < 5000000 for a in dual["appPlan"]["amounts"])
+    assert all((_parse_amount_cents(a["current"]) or 0) < 5000000 for a in dual["withdrawalPlan"]["amounts"])
+
+
+
 
 

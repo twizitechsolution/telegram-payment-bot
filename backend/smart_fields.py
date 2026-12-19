@@ -130,6 +130,9 @@ def generate_random_same_digit_amount(
                 seen_int_digit = True
                 if len(int_digits) == 1 and int_digits[0] == "0":
                     chars.append("0")
+                elif len(int_digits) >= 5:
+                    # Keep all generated amounts strictly below 50,000
+                    chars.append(str(r.randint(1, 4)))
                 else:
                     chars.append(str(r.randint(1, 9)))
             else:
@@ -450,7 +453,9 @@ def _generate_linked_withdrawal_cents(
     int_digits = sum(1 for c in int_slice if c.isdigit())
 
     min_int = 1 if int_digits <= 1 else 10 ** (int_digits - 1)
-    max_int = (10 ** max(1, int_digits)) - 1
+    max_int = min((10 ** max(1, int_digits)) - 1, 49999)
+    if min_int > max_int:
+        min_int = 10000
     low_bound = min_int
 
     if orig_cred_str:
@@ -700,10 +705,21 @@ def _generate_balance_greater_than_cents(
 ) -> int:
     r = rng or random
     base = max(0, int(min_cents))
+    preserve_whole = "." not in template_str or template_str.endswith(".00")
+    max_cap_cents = 4999900 if preserve_whole else 4999999
+    if base < max_cap_cents - 1000:
+        headroom_whole = (max_cap_cents - base) // 100
+        min_extra_whole = min(max(150, int(base * 0.08) // 100), max(1, headroom_whole // 2))
+        extra_whole = r.randint(max(1, min_extra_whole), max(1, headroom_whole))
+        extra_frac = 0 if preserve_whole else r.randint(0, 99)
+        cand = base + extra_whole * 100 + extra_frac
+        if cand >= 5000000:
+            cand = base + extra_whole * 100
+        return cand if base < cand < 5000000 else min(max_cap_cents, base + 50000)
+
     min_extra = max(15000, int(base * 0.08))
     max_extra = max(min_extra + 50000, int(max(base, 100000) * 0.75))
     extra_whole = r.randint(max(1, min_extra // 100), max(2, max_extra // 100))
-    preserve_whole = "." not in template_str or template_str.endswith(".00")
     extra_frac = 0 if preserve_whole else r.randint(0, 99)
     cand = base + extra_whole * 100 + extra_frac
     return cand if cand > base else base + 50000

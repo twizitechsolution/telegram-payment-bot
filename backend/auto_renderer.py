@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+import random
 from typing import Any
 
 import cv2
@@ -380,15 +381,20 @@ def process_dual_images_headless(
     app_bytes: bytes,
     withdrawal_bytes: bytes,
     now: datetime | None = None,
+    rng: random.Random | None = None,
 ) -> dict[str, Any]:
-    """Process fixed Application Payment -> extract bottom-right Credited -> sync Withdrawal Payment -> compose side-by-side PNG."""
-    current_dt = now or datetime.now()
-    app_out = process_image_headless(app_bytes, now=current_dt)
+    """Process fixed Application Payment (5-10m earlier) -> extract Credited -> sync Withdrawal Payment -> compose side-by-side PNG."""
+    r = rng or random
+    withdrawal_dt = now or datetime.now()
+    offset_secs = r.randint(5 * 60, 10 * 60)
+    app_dt = withdrawal_dt - timedelta(seconds=offset_secs)
+
+    app_out = process_image_headless(app_bytes, now=app_dt)
     credited_cents = extract_credited_cents_from_plan(app_out["plan"])
 
     withd_out = process_image_headless(
         withdrawal_bytes,
-        now=current_dt,
+        now=withdrawal_dt,
         override_credited_cents=credited_cents,
     )
     combined_png = compose_side_by_side_png(app_out["pngBytes"], withd_out["pngBytes"])
@@ -406,6 +412,8 @@ def process_dual_images_headless(
         "rightPngBytes": withd_out["pngBytes"],
         "appPlan": app_out["plan"],
         "withdrawalPlan": withd_out["plan"],
+        "appTimestamp": app_dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "withdrawalTimestamp": withdrawal_dt.strftime("%Y-%m-%d %H:%M:%S"),
         "creditedCents": credited_cents,
         "creditedDisplay": credited_display,
         "updatedCount": int(app_out["updatedCount"]) + int(withd_out["updatedCount"]),

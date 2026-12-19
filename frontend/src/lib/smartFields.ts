@@ -112,6 +112,9 @@ export function generateRandomSameDigitAmount(
           (dotIdx >= 0 ? originalAmount.slice(0, dotIdx) : originalAmount).match(/\d/g) ?? [];
         if (intPartDigits.length === 1 && intPartDigits[0] === "0") {
           out += "0";
+        } else if (intPartDigits.length >= 5) {
+          // Keep all generated amounts strictly below 50,000
+          out += String(1 + Math.floor(rng() * 4));
         } else {
           out += String(1 + Math.floor(rng() * 9));
         }
@@ -584,8 +587,9 @@ function generateLinkedWithdrawalCents(
   const intSlice = dotIdx >= 0 ? origReqStr.slice(0, dotIdx) : origReqStr;
   const intDigits = (intSlice.match(/\d/g) ?? []).length;
 
-  const minInt = intDigits <= 1 ? 1 : 10 ** (intDigits - 1);
-  const maxInt = 10 ** Math.max(1, intDigits) - 1;
+  let minInt = intDigits <= 1 ? 1 : 10 ** (intDigits - 1);
+  const maxInt = Math.min(10 ** Math.max(1, intDigits) - 1, 49999);
+  if (minInt > maxInt) minInt = 10000;
   let lowBound = minInt;
 
   if (origCredStr) {
@@ -900,12 +904,28 @@ function generateBalanceGreaterThanCents(
   rng: () => number = Math.random
 ): number {
   const base = Math.max(0, Math.round(minCents));
+  const preserveWhole = !templateStr.includes(".") || templateStr.endsWith(".00");
+  const maxCapCents = preserveWhole ? 4999900 : 4999999;
+  if (base < maxCapCents - 1000) {
+    const headroomWhole = Math.floor((maxCapCents - base) / 100);
+    const minExtraWhole = Math.min(
+      Math.max(150, Math.floor((base * 0.08) / 100)),
+      Math.max(1, Math.floor(headroomWhole / 2))
+    );
+    const extraWhole =
+      Math.max(1, minExtraWhole) +
+      Math.floor(rng() * Math.max(1, Math.max(1, headroomWhole) - Math.max(1, minExtraWhole) + 1));
+    const extraFrac = preserveWhole ? 0 : Math.floor(rng() * 100);
+    let cand = base + extraWhole * 100 + extraFrac;
+    if (cand >= 5000000) cand = base + extraWhole * 100;
+    return cand > base && cand < 5000000 ? cand : Math.min(maxCapCents, base + 50000);
+  }
+
   const minExtra = Math.max(15000, Math.round(base * 0.08));
   const maxExtra = Math.max(minExtra + 50000, Math.round(Math.max(base, 100000) * 0.75));
   const minWhole = Math.max(1, Math.floor(minExtra / 100));
   const maxWhole = Math.max(minWhole + 1, Math.floor(maxExtra / 100));
   const extraWhole = minWhole + Math.floor(rng() * (maxWhole - minWhole + 1));
-  const preserveWhole = !templateStr.includes(".") || templateStr.endsWith(".00");
   const extraFrac = preserveWhole ? 0 : Math.floor(rng() * 100);
   const cand = base + extraWhole * 100 + extraFrac;
   return cand > base ? cand : base + 50000;

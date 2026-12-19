@@ -66,6 +66,11 @@ import {
   type TelegramRecipient,
 } from "@/lib/types";
 
+function computeAppTimestampFromWithdrawal(withdrawalDt: Date): Date {
+  const offsetSecs = 300 + Math.floor(Math.random() * 301); // 5 to 10 minutes earlier
+  return new Date(withdrawalDt.getTime() - offsetSecs * 1000);
+}
+
 async function composeDualExportDataUrl(
   leftUrl: string,
   rightUrl: string,
@@ -397,6 +402,7 @@ export default function PhoTextWorkspace() {
             : withdRel || withdPool[0];
       }
       const syncNow = new Date();
+      const appNow = computeAppTimestampFromWithdrawal(syncNow);
       let credCents: number | null = extractCreditedCentsFromRegions(
         appSlotRef.current?.regionsRef.current ?? []
       );
@@ -409,7 +415,7 @@ export default function PhoTextWorkspace() {
             isSample: false,
             fileName: appFile.name,
             file: appFile,
-            now: syncNow,
+            now: appNow,
           });
           if (dualPairSeqRef.current !== mySeq) return;
           if (loadedApp) {
@@ -718,14 +724,15 @@ export default function PhoTextWorkspace() {
       { useCurrentText: true, rng: Math.random }
     );
 
+    const appNow = workspaceMode === "dual" ? computeAppTimestampFromWithdrawal(now) : now;
     const nextOverrides = new Map<string, string>();
     for (const item of targetSlot.regionsRef.current) {
       let next = item.text;
-      const dRes = replaceDatesWithSystemDate(next, now);
+      const dRes = replaceDatesWithSystemDate(next, appNow);
       next = dRes.nextText;
       next = replaceTimesWithSystemTime(
         next,
-        now,
+        appNow,
         clockMode,
         dRes.matches.length > 0
       ).nextText;
