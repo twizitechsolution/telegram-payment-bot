@@ -1028,7 +1028,7 @@ def test_deadline_quota_auto_pacer_and_pool_endpoints(tmp_path: Path, monkeypatc
     # Avoid running full headless OCR 12x by counting tick triggers & patching run_next_queued_image fast stub
     fired_times: list[datetime] = []
 
-    async def fast_run(now=None, mode_override=None):
+    async def fast_run(now=None, mode_override=None, app_file_override=None):
         fired_times.append(now or datetime.now())
         return {"ok": True}
 
@@ -1085,8 +1085,8 @@ def test_deadline_quota_auto_pacer_and_pool_endpoints(tmp_path: Path, monkeypatc
         "message": {"from": {"id": 1111, "username": "owner"}, "chat": {"id": 1111}, "text": "/quota 10:00-11:00=10, 14:00-16:00=4"},
     }))
     assert mgr.config["quotaRules"] == [
-        {"startTime": "10:00", "endTime": "11:00", "time": "11:00", "count": 10, "enabled": True},
-        {"startTime": "14:00", "endTime": "16:00", "time": "16:00", "count": 4, "enabled": True},
+        {"startTime": "10:00", "endTime": "11:00", "time": "11:00", "count": 10, "enabled": True, "appFile": ""},
+        {"startTime": "14:00", "endTime": "16:00", "time": "16:00", "count": 4, "enabled": True, "appFile": ""},
     ]
     win_plan = mgr.compute_quota_plan(datetime(2026, 12, 20, 10, 0, 0))
     assert win_plan["rules"][0]["intervalMinutes"] == 6.0
@@ -1355,7 +1355,7 @@ def test_withdrawal_history_layout_credited_and_to_name() -> None:
     req_cents = _parse_amount_cents(by_id["h5"]["current"])
     fee_cents = _parse_amount_cents(by_id["h7"]["current"])
     cred_cents = _parse_amount_cents(by_id["h2"]["current"])
-    assert req_cents is not None and 200000 <= req_cents < 5000000
+    assert req_cents is not None and 50000 <= req_cents < 5000000
     assert by_id["h2"]["roleLabel"] == "Credited"
     assert fee_cents == round(req_cents * 0.10)
     assert cred_cents == req_cents - fee_cents

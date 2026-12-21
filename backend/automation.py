@@ -308,7 +308,14 @@ def normalize_quota_rules(raw_rules: Any) -> list[dict[str, Any]]:
             if cnt < 1 or cnt > 100:
                 raise ValueError(f"Image count for {st or 'before '}{et} must be between 1 and 100.")
             enabled = bool(item.get("enabled", True))
-            parsed_items.append({"startTime": st, "endTime": et, "count": cnt, "enabled": enabled})
+            app_file = str(item.get("appFile") or "").strip()
+            parsed_items.append({
+                "startTime": st,
+                "endTime": et,
+                "count": cnt,
+                "enabled": enabled,
+                "appFile": app_file,
+            })
     else:
         raise ValueError("quotaRules must be a list of schedule windows or 'START-END=COUNT' string.")
 
@@ -328,6 +335,7 @@ def normalize_quota_rules(raw_rules: Any) -> list[dict[str, Any]]:
             "time": r["endTime"],
             "count": int(r["count"]),
             "enabled": bool(r["enabled"]),
+            "appFile": str(r.get("appFile") or "").strip(),
         }
     return [by_key[k] for k in sorted(by_key, key=lambda x: (by_key[x]["startTime"], by_key[x]["endTime"]))]
 
@@ -715,11 +723,11 @@ class AutomationManager:
             refill_if_empty=refill_if_empty,
         )
 
-    def resolve_fixed_application_file(self) -> Path | None:
+    def resolve_fixed_application_file(self, preferred_override: str | None = None) -> Path | None:
         app_files = self.list_queued_files(category=APP_PAYMENT_CATEGORY)
         if not app_files:
             return None
-        preferred = str(self.config.get("fixedApplicationFile") or "").strip().lower()
+        preferred = str(preferred_override or self.config.get("fixedApplicationFile") or "").strip().lower()
         if preferred:
             for p in app_files:
                 rel = self.pool_rel_name(p).lower()
@@ -988,6 +996,7 @@ class AutomationManager:
                     "time": et_str,
                     "count": target_count,
                     "enabled": enabled,
+                    "appFile": str(rule.get("appFile") or "").strip(),
                     "intervalMinutes": interval_mins,
                     "sent": sent,
                     "remaining": rem,
@@ -1644,9 +1653,12 @@ class AutomationManager:
             raise ValueError(_scrub_secret(str(exc), token)) from exc
 
     async def run_next_queued_image(
-        self, now: datetime | None = None, mode_override: str | None = None
+        self,
+        now: datetime | None = None,
+        mode_override: str | None = None,
+        app_file_override: str | None = None,
     ) -> dict[str, Any]:
-        """Run either Single or Dual (fixed App Proof -> Credited -> looped Withdrawal Proof) pipeline and send to Telegram."""
+        """Run either Single or Dual (selected App Proof -> Credited -> looped Withdrawal Proof) pipeline and send to Telegram."""
         async with self._lock:
             current_dt = now or datetime.now()
             inbox_dir, backup_dir = _validate_and_prepare_dirs(
@@ -1654,7 +1666,7 @@ class AutomationManager:
             )
             active_mode = mode_override or str(self.config.get("processingMode") or "single")
             if active_mode == "dual":
-                app_path = self.resolve_fixed_application_file()
+                app_path = self.resolve_fixed_application_file(preferred_override=app_file_override)
                 if not app_path or not app_path.exists():
                     return {
                         "ok": False,
@@ -1881,6 +1893,7 @@ class AutomationManager:
         should_fire = False
         slot_marker = ""
         quota_rule_hit: str | None = None
+        quota_app_override: str | None = None
 
         if mode == "quota":
             plan = self.compute_quota_plan(cur)
@@ -1889,6 +1902,10 @@ class AutomationManager:
             if active_time and next_dt and cur >= next_dt:
                 should_fire = True
                 quota_rule_hit = active_time
+                for pr in plan.get("rules") or []:
+                    if pr.get("ruleKey") == active_time and pr.get("appFile"):
+                        quota_app_override = str(pr["appFile"])
+                        break
 
         elif mode == "daily":
             hhmm = cur.strftime("%H:%M")
@@ -1930,7 +1947,7 @@ class AutomationManager:
             self._save_config()
         self._save_state()
 
-        await self.run_next_queued_image(now=cur)
+        await self.run_next_queued_image(now=cur, app_file_override=quota_app_override)
         return True
 
 

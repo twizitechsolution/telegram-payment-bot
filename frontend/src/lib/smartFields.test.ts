@@ -330,7 +330,7 @@ test("Withdrawal History detects To: Happy, generates 2k-50k Requested, and matc
   const reqCents = parseAmountCents(byId.get("h5")!.currentValue)!;
   const feeCents = parseAmountCents(byId.get("h7")!.currentValue)!;
   const credCents = parseAmountCents(byId.get("h2")!.currentValue)!;
-  assert.ok(reqCents >= 200000 && reqCents < 5000000);
+  assert.ok(reqCents >= 50000 && reqCents < 5000000);
   assert.equal(feeCents, Math.round(reqCents * 0.1));
   assert.equal(credCents, reqCents - feeCents);
 });

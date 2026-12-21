@@ -117,6 +117,7 @@ export interface QuotaRule {
   time?: string;
   count: number;
   enabled?: boolean;
+  appFile?: string;
 }
 
 export interface QuotaRuleProgress {
@@ -126,6 +127,7 @@ export interface QuotaRuleProgress {
   time: string;
   count: number;
   enabled?: boolean;
+  appFile?: string;
   intervalMinutes?: number;
   sent: number;
   remaining: number;

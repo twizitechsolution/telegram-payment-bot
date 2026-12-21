@@ -187,6 +187,7 @@ export default function PhoTextWorkspace() {
   const [newQuotaStartTime, setNewQuotaStartTime] = useState<string>("10:00");
   const [newQuotaEndTime, setNewQuotaEndTime] = useState<string>("12:00");
   const [newQuotaCount, setNewQuotaCount] = useState<number>(10);
+  const [newQuotaAppFile, setNewQuotaAppFile] = useState<string>("");
   const [autoInboxDir, setAutoInboxDir] = useState<string>("");
   const [autoBackupDir, setAutoBackupDir] = useState<string>("");
   const [autoTelegramToken, setAutoTelegramToken] = useState<string>("");
@@ -1102,7 +1103,7 @@ export default function PhoTextWorkspace() {
     const key = `${startTime}-${endTime}`;
     const merged = [
       ...autoQuotaRules.filter((r) => `${r.startTime || "00:00"}-${r.endTime || r.time}` !== key),
-      { startTime, endTime, time: endTime, count, enabled: true },
+      { startTime, endTime, time: endTime, count, enabled: true, appFile: newQuotaAppFile },
     ].sort((a, b) =>
       `${a.startTime || "00:00"}-${a.endTime || a.time}`.localeCompare(
         `${b.startTime || "00:00"}-${b.endTime || b.time}`
@@ -1126,6 +1127,20 @@ export default function PhoTextWorkspace() {
     await persistConfigPatch(
       { scheduleMode: "quota", quotaRules: next },
       `Schedule ${ruleKey} ${nextEnabled ? "activated" : "paused"}.`
+    );
+  };
+
+  const handleChangeQuotaAppFile = async (ruleKey: string, appFile: string) => {
+    const next = autoQuotaRules.map((r) =>
+      `${r.startTime || "00:00"}-${r.endTime || r.time}` === ruleKey
+        ? { ...r, appFile }
+        : r
+    );
+    setAutoQuotaRules(next);
+    const label = appFile ? appFile.split("/").pop() || appFile : "App #1";
+    await persistConfigPatch(
+      { scheduleMode: "quota", quotaRules: next },
+      `Schedule ${ruleKey} → ${label}.`
     );
   };
 
@@ -1923,7 +1938,7 @@ export default function PhoTextWorkspace() {
                   <div>
                     <strong style={{ fontSize: 12 }}>Application Payment</strong>
                     <div className="section-meta">
-                      Image 1 · Fixed Base ({autoStatus?.queue.categories?.["Application Payment"] ?? 0})
+                      Image 1 · Pick #1/#2 in Schedule ({autoStatus?.queue.categories?.["Application Payment"] ?? 0})
                     </div>
                   </div>
                   <button
@@ -1953,9 +1968,6 @@ export default function PhoTextWorkspace() {
                       }))
                     ).map((item) => {
                       const rel = item.relPath;
-                      const isFixed =
-                        autoStatus?.config.resolvedFixedAppFile === rel ||
-                        autoFixedAppFile === rel;
                       const fname = item.filename;
                       return (
                         <div key={rel} className="folder-file-row">
@@ -1973,23 +1985,6 @@ export default function PhoTextWorkspace() {
                           <span className="folder-file-name" title={fname}>
                             {fname}
                           </span>
-                          <button
-                            type="button"
-                            className={`icon-btn ${isFixed ? "active" : ""}`}
-                            style={{ height: 24, fontSize: 11, padding: "0 7px" }}
-                            onClick={() => {
-                              setAutoFixedAppFile(rel);
-                              void persistConfigPatch(
-                                { fixedApplicationFile: rel },
-                                `Fixed base: ${fname}`
-                              );
-                            }}
-                            disabled={autoBusy}
-                            title="Use as fixed Application Payment base image"
-                          >
-                            {isFixed && <Check size={11} />}
-                            <span>{isFixed ? "Fixed" : "Set Fixed"}</span>
-                          </button>
                           <button
                             type="button"
                             className="icon-btn"
@@ -2251,6 +2246,28 @@ export default function PhoTextWorkspace() {
                         <span className="section-meta">
                           {rule.count} img ({everyMins}m)
                         </span>
+                        <select
+                          aria-label={`Application proof for ${rKey}`}
+                          className="select-input"
+                          style={{ height: 24, fontSize: 11, width: "auto", maxWidth: 130, padding: "0 4px" }}
+                          value={rule.appFile || ""}
+                          onChange={(e) => void handleChangeQuotaAppFile(rKey, e.target.value)}
+                          disabled={autoBusy}
+                        >
+                          <option value="">App #1 (default)</option>
+                          {(
+                            autoStatus?.queue.applicationItems ??
+                            (autoStatus?.queue.applicationFiles ?? []).map((rel, i) => ({
+                              id: i + 1,
+                              relPath: rel,
+                              filename: rel.split("/").pop() || rel,
+                            }))
+                          ).map((appIt) => (
+                            <option key={appIt.relPath} value={appIt.relPath}>
+                              #{appIt.id} · {appIt.filename.slice(0, 14)}
+                            </option>
+                          ))}
+                        </select>
                         <span
                           className={`status-pill ${isEnabled ? "status-ready" : ""}`}
                           style={{ marginLeft: "auto" }}
@@ -2300,6 +2317,27 @@ export default function PhoTextWorkspace() {
                       setNewQuotaCount(Math.max(1, Math.min(100, Number(e.target.value) || 1)))
                     }
                   />
+                  <select
+                    aria-label="New schedule application proof"
+                    className="select-input"
+                    style={{ height: 30, fontSize: 12, width: "auto", maxWidth: 140 }}
+                    value={newQuotaAppFile}
+                    onChange={(e) => setNewQuotaAppFile(e.target.value)}
+                  >
+                    <option value="">App #1 (default)</option>
+                    {(
+                      autoStatus?.queue.applicationItems ??
+                      (autoStatus?.queue.applicationFiles ?? []).map((rel, i) => ({
+                        id: i + 1,
+                        relPath: rel,
+                        filename: rel.split("/").pop() || rel,
+                      }))
+                    ).map((appIt) => (
+                      <option key={appIt.relPath} value={appIt.relPath}>
+                        #{appIt.id} · {appIt.filename.slice(0, 14)}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
                     className="btn btn-light"

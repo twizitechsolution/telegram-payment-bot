@@ -475,6 +475,16 @@ def replace_recipient_name(
     return f"{prefix}{new_name}", {"prefix": prefix.strip(), "original": orig_name, "replaced": new_name}
 
 
+_AMOUNT_BUCKETS = (
+    (500, 2999),
+    (3000, 7999),
+    (8000, 14999),
+    (15000, 24999),
+    (25000, 34999),
+    (35000, 49999),
+)
+
+
 def _generate_linked_withdrawal_cents(
     orig_req_str: str,
     orig_cred_str: str | None,
@@ -483,18 +493,15 @@ def _generate_linked_withdrawal_cents(
 ) -> int:
     r = rng or random
     orig_cents = _parse_amount_cents(orig_req_str) or 3594700
-    # Always generate Requested Amount in realistic [2,000, 49,999] range
-    low_bound = 2000
-    max_int = 49999
-
     preserve_whole_rupees = "." not in orig_req_str or orig_req_str.endswith(".00")
     for _ in range(12):
-        whole = r.randint(low_bound, max_int)
+        lo, hi = r.choice(_AMOUNT_BUCKETS)
+        whole = r.randint(lo, hi)
         frac = 0 if preserve_whole_rupees else r.randint(0, 99)
         cents = whole * 100 + frac
         if cents != orig_cents:
             return cents
-    return orig_cents if 200000 <= orig_cents < 5000000 else 1250000
+    return orig_cents if 50000 <= orig_cents < 5000000 else 1250000
 
 
 def classify_payment_category(regions_or_texts: list[Any]) -> str:

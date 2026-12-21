@@ -613,6 +613,15 @@ export function formatAmountCents(
   return wholeStr;
 }
 
+const AMOUNT_BUCKETS: ReadonlyArray<[number, number]> = [
+  [500, 2999],
+  [3000, 7999],
+  [8000, 14999],
+  [15000, 24999],
+  [25000, 34999],
+  [35000, 49999],
+];
+
 function generateLinkedWithdrawalCents(
   origReqStr: string,
   _origCredStr: string | null,
@@ -620,20 +629,17 @@ function generateLinkedWithdrawalCents(
   rng: () => number = Math.random
 ): number {
   const origCents = parseAmountCents(origReqStr) ?? 3594700;
-  // Always generate Requested Amount in realistic [2,000, 49,999] range
-  const lowBound = 2000;
-  const maxInt = 49999;
-
   const preserveWholeRupees =
     !origReqStr.includes(".") || origReqStr.endsWith(".00");
-  const span = Math.max(1, maxInt - lowBound + 1);
   for (let attempt = 0; attempt < 12; attempt++) {
-    const whole = lowBound + Math.floor(rng() * span);
+    const [lo, hi] =
+      AMOUNT_BUCKETS[Math.floor(rng() * AMOUNT_BUCKETS.length)] ?? AMOUNT_BUCKETS[2];
+    const whole = lo + Math.floor(rng() * (hi - lo + 1));
     const frac = preserveWholeRupees ? 0 : Math.floor(rng() * 100);
     const cents = whole * 100 + frac;
     if (cents !== origCents) return cents;
   }
-  return origCents >= 200000 && origCents < 5000000 ? origCents : 1250000;
+  return origCents >= 50000 && origCents < 5000000 ? origCents : 1250000;
 }
 
 export function detectWithdrawalBreakdown(
