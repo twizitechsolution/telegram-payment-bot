@@ -1322,6 +1322,47 @@ def test_under_50k_amount_cap_and_dual_5_to_10_min_gap() -> None:
     assert all((_parse_amount_cents(a["current"]) or 0) < 5000000 for a in dual["withdrawalPlan"]["amounts"])
 
 
+def test_withdrawal_history_layout_credited_and_to_name() -> None:
+    """Verify Withdrawal History detects To: Happy, generates 2k-50k Requested, and matches top Credited (not Fee)."""
+    import random
+    from datetime import datetime
+    from smart_fields import (
+        build_smart_field_plan,
+        extract_credited_cents_from_plan,
+        _parse_amount_cents,
+    )
+
+    regions = [
+        {"id": "h0", "text": "Withdrawal History", "x": 140, "y": 20, "width": 220, "height": 30},
+        {"id": "h1", "text": "19 Dec 2026 at 02:03 AM", "x": 50, "y": 110, "width": 210, "height": 20},
+        {"id": "h2", "text": "₹630.00", "x": 85, "y": 175, "width": 140, "height": 34},
+        {"id": "h3", "text": "To: Happy", "x": 85, "y": 215, "width": 110, "height": 20},
+        {"id": "h4", "text": "Requested Amount", "x": 55, "y": 280, "width": 180, "height": 22},
+        {"id": "h5", "text": "₹700.00", "x": 380, "y": 280, "width": 110, "height": 22},
+        {"id": "h6", "text": "Processing Fee (10%)", "x": 55, "y": 325, "width": 200, "height": 22},
+        {"id": "h7", "text": "-₹70.00", "x": 385, "y": 325, "width": 105, "height": 22},
+    ]
+    plan = build_smart_field_plan(
+        regions, now=datetime(2026, 12, 21, 13, 30, 0), rng=random.Random(11)
+    )
+    assert plan["linkedWithdrawal"] is True
+    assert len(plan["names"]) == 1
+    assert plan["names"][0]["original"] == "Happy"
+    assert plan["names"][0]["current"] != "Happy"
+    assert plan["updates"]["h3"].startswith("To: ")
+
+    by_id = {a["regionId"]: a for a in plan["amounts"]}
+    req_cents = _parse_amount_cents(by_id["h5"]["current"])
+    fee_cents = _parse_amount_cents(by_id["h7"]["current"])
+    cred_cents = _parse_amount_cents(by_id["h2"]["current"])
+    assert req_cents is not None and 200000 <= req_cents < 5000000
+    assert by_id["h2"]["roleLabel"] == "Credited"
+    assert fee_cents == round(req_cents * 0.10)
+    assert cred_cents == req_cents - fee_cents
+    assert extract_credited_cents_from_plan(plan) == cred_cents
+
+
+
 
 
 

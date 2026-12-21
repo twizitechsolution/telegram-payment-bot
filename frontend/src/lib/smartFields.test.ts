@@ -306,3 +306,31 @@ test("keeps all generated amounts strictly below 50,000", () => {
     assert.ok(num < 50000, `Expected linked amount < 50000, got ${meta.current}`);
   }
 });
+
+test("Withdrawal History detects To: Happy, generates 2k-50k Requested, and matches top Credited", () => {
+  const regions = [
+    { region: { id: "h0", text: "Withdrawal History", x: 140, y: 20, width: 220, height: 30 }, text: "Withdrawal History" },
+    { region: { id: "h1", text: "19 Dec 2026 at 02:03 AM", x: 50, y: 110, width: 210, height: 20 }, text: "19 Dec 2026 at 02:03 AM" },
+    { region: { id: "h2", text: "₹630.00", x: 85, y: 175, width: 140, height: 34 }, text: "₹630.00" },
+    { region: { id: "h3", text: "To: Happy", x: 85, y: 215, width: 110, height: 20 }, text: "To: Happy" },
+    { region: { id: "h4", text: "Requested Amount", x: 55, y: 280, width: 180, height: 22 }, text: "Requested Amount" },
+    { region: { id: "h5", text: "₹700.00", x: 380, y: 280, width: 110, height: 22 }, text: "₹700.00" },
+    { region: { id: "h6", text: "Processing Fee (10%)", x: 55, y: 325, width: 200, height: 22 }, text: "Processing Fee (10%)" },
+    { region: { id: "h7", text: "-₹70.00", x: 385, y: 325, width: 105, height: 22 }, text: "-₹70.00" },
+  ];
+  const plan = buildSmartFieldPlan(regions, new Date(2026, 11, 21, 13, 30, 0), () => 0.35);
+  assert.equal(plan.extracted.linkedWithdrawal, true);
+  assert.equal(plan.extracted.names?.length, 1);
+  assert.equal(plan.extracted.names?.[0].originalValue, "Happy");
+  assert.notEqual(plan.extracted.names?.[0].currentValue, "Happy");
+  assert.ok(plan.regionTextUpdates.get("h3")?.startsWith("To: "));
+
+  const byId = new Map(plan.extracted.amounts.map((a) => [a.regionId, a]));
+  assert.equal(byId.get("h2")?.roleLabel, "Credited");
+  const reqCents = parseAmountCents(byId.get("h5")!.currentValue)!;
+  const feeCents = parseAmountCents(byId.get("h7")!.currentValue)!;
+  const credCents = parseAmountCents(byId.get("h2")!.currentValue)!;
+  assert.ok(reqCents >= 200000 && reqCents < 5000000);
+  assert.equal(feeCents, Math.round(reqCents * 0.1));
+  assert.equal(credCents, reqCents - feeCents);
+});

@@ -1,4 +1,4 @@
-export type SmartFieldKind = "date" | "time" | "amount";
+export type SmartFieldKind = "date" | "time" | "amount" | "name";
 
 export interface DetectedFieldItem {
   kind: SmartFieldKind;
@@ -13,7 +13,44 @@ export interface ExtractedSmartFields {
   dates: DetectedFieldItem[];
   times: DetectedFieldItem[];
   amounts: DetectedFieldItem[];
+  names?: DetectedFieldItem[];
   linkedWithdrawal?: boolean;
+}
+
+const RECIPIENT_NAMES = [
+  "Aman", "Rohit", "Priya", "Vikas", "Sneha", "Arjun", "Neha", "Deepak",
+  "Pooja", "Karan", "Anjali", "Rohan", "Nisha", "Suresh", "Kavita", "Amit",
+  "Manish", "Ritu", "Sandeep", "Meena", "Aakash", "Divya", "Harsh", "Komal",
+  "Nitin", "Payal", "Rahul", "Simran", "Tarun", "Yash",
+];
+const RECIPIENT_TO_RE = /^\s*(To\s*:?\s*)([A-Za-z][A-Za-z .'-]{1,28})\s*$/i;
+const NON_NAME_WORDS = new Set([
+  "account", "acc", "ac", "bank", "imps", "neft", "rtgs", "upi",
+  "wallet", "merchant", "user", "customer", "self", "beneficiary",
+  "pay", "payment", "paytm", "phonepe", "gpay", "card",
+]);
+
+export function replaceRecipientName(
+  text: string,
+  rng: () => number = Math.random
+): { nextText: string; match: { prefix: string; original: string; replaced: string } | null } {
+  const m = RECIPIENT_TO_RE.exec(text);
+  if (!m) return { nextText: text, match: null };
+  const prefix = m[1];
+  const origName = m[2].trim();
+  if (!prefix.includes(":") && origName.split(/\s+/).length > 2) {
+    return { nextText: text, match: null };
+  }
+  const words = origName.toLowerCase().split(/\s+/).map((w) => w.replace(/[.,]/g, ""));
+  if (words.some((w) => NON_NAME_WORDS.has(w))) {
+    return { nextText: text, match: null };
+  }
+  const cands = RECIPIENT_NAMES.filter((n) => n.toLowerCase() !== origName.toLowerCase());
+  const newName = cands[Math.floor(rng() * cands.length)] ?? "Aman";
+  return {
+    nextText: `${prefix}${newName}`,
+    match: { prefix: prefix.trim(), original: origName, replaced: newName },
+  };
 }
 
 const MONTHS_SHORT = [
@@ -578,32 +615,14 @@ export function formatAmountCents(
 
 function generateLinkedWithdrawalCents(
   origReqStr: string,
-  origCredStr: string | null,
-  feeRate: number,
+  _origCredStr: string | null,
+  _feeRate: number,
   rng: () => number = Math.random
 ): number {
   const origCents = parseAmountCents(origReqStr) ?? 3594700;
-  const dotIdx = origReqStr.indexOf(".");
-  const intSlice = dotIdx >= 0 ? origReqStr.slice(0, dotIdx) : origReqStr;
-  const intDigits = (intSlice.match(/\d/g) ?? []).length;
-
-  let minInt = intDigits <= 1 ? 1 : 10 ** (intDigits - 1);
-  const maxInt = Math.min(10 ** Math.max(1, intDigits) - 1, 49999);
-  if (minInt > maxInt) minInt = 10000;
-  let lowBound = minInt;
-
-  if (origCredStr) {
-    const cDot = origCredStr.indexOf(".");
-    const cSlice = cDot >= 0 ? origCredStr.slice(0, cDot) : origCredStr;
-    const credDigits = (cSlice.match(/\d/g) ?? []).length;
-    if (credDigits >= intDigits && feeRate > 0 && feeRate < 50) {
-      const credMin = credDigits <= 1 ? 1 : 10 ** (credDigits - 1);
-      const candLow = Math.ceil(credMin / (1 - feeRate / 100));
-      if (candLow <= maxInt) {
-        lowBound = Math.max(lowBound, candLow);
-      }
-    }
-  }
+  // Always generate Requested Amount in realistic [2,000, 49,999] range
+  const lowBound = 2000;
+  const maxInt = 49999;
 
   const preserveWholeRupees =
     !origReqStr.includes(".") || origReqStr.endsWith(".00");
@@ -614,7 +633,7 @@ function generateLinkedWithdrawalCents(
     const cents = whole * 100 + frac;
     if (cents !== origCents) return cents;
   }
-  return origCents;
+  return origCents >= 200000 && origCents < 5000000 ? origCents : 1250000;
 }
 
 export function detectWithdrawalBreakdown(
@@ -712,6 +731,23 @@ export function detectWithdrawalBreakdown(
   ): BreakdownAmtEntry | null => {
     if (!lbl) return null;
     if (lbl.hasCoords) {
+      // First check same horizontal row to the right (Withdrawal History layout)
+      const rowCands: Array<{ score: number; entry: BreakdownAmtEntry }> = [];
+      for (const a of amtEntries) {
+        if (exclude.has(a.id) || !a.hasCoords) continue;
+        const maxH = Math.max(lbl.h, a.h, 16);
+        if (Math.abs(a.cy - lbl.cy) <= maxH * 0.65 && a.x > lbl.x) {
+          rowCands.push({
+            score: Math.abs(a.cy - lbl.cy) + a.x * 0.005,
+            entry: a,
+          });
+        }
+      }
+      if (rowCands.length > 0) {
+        rowCands.sort((a, b) => a.score - b.score);
+        return rowCands[0].entry;
+      }
+
       const cands: Array<{ score: number; entry: BreakdownAmtEntry }> = [];
       for (const a of amtEntries) {
         if (exclude.has(a.id) || !a.hasCoords) continue;
@@ -741,7 +777,7 @@ export function detectWithdrawalBreakdown(
   if (reqEntry) used.add(reqEntry.id);
   const feeEntry = pickBelow(feeLbl, used);
   if (feeEntry) used.add(feeEntry.id);
-  const credEntry = pickBelow(credLbl, used);
+  let credEntry = pickBelow(credLbl, used);
   if (credEntry) used.add(credEntry.id);
 
   if (!reqEntry || (!feeEntry && !credEntry)) return null;
@@ -763,6 +799,7 @@ export function detectWithdrawalBreakdown(
     if (rowCands.length > 0) {
       rowCands.sort((a, b) => a.score - b.score);
       primaryEntry = rowCands[0].entry;
+      used.add(primaryEntry.id);
     }
   }
   if (!primaryEntry) {
@@ -770,6 +807,26 @@ export function detectWithdrawalBreakdown(
       amtEntries.find(
         (a) => !used.has(a.id) && Math.abs(a.cents - reqEntry.cents) <= 1
       ) ?? null;
+    if (primaryEntry) used.add(primaryEntry.id);
+  }
+  // Withdrawal History layout: top big amount above "To: <Name>" is the final NET CREDITED amount
+  if (!credEntry && feeEntry) {
+    const expectedNet = reqEntry.cents - feeEntry.cents;
+    credEntry =
+      amtEntries.find(
+        (a) => !used.has(a.id) && Math.abs(a.cents - expectedNet) <= 200
+      ) ?? null;
+    if (credEntry) {
+      used.add(credEntry.id);
+    } else if (!primaryEntry && reqEntry.hasCoords) {
+      const aboveCands = amtEntries
+        .filter((a) => !used.has(a.id) && a.hasCoords && a.y < reqEntry.y)
+        .sort((a, b) => a.y - b.y);
+      if (aboveCands.length > 0) {
+        credEntry = aboveCands[0];
+        used.add(credEntry.id);
+      }
+    }
   }
 
   const roles: WithdrawalBreakdown["roles"] = { requested: reqEntry };
@@ -1073,6 +1130,7 @@ export function buildSmartFieldPlan(
   const dates: DetectedFieldItem[] = [];
   const times: DetectedFieldItem[] = [];
   const amounts: DetectedFieldItem[] = [];
+  const names: DetectedFieldItem[] = [];
   const regionTextUpdates = new Map<string, string>();
   const clockMode = detectDocumentClockMode(regions.map((r) => r.region.text));
   const hasExplicitAmount = regions.some(
@@ -1090,6 +1148,18 @@ export function buildSmartFieldPlan(
   for (const item of regions) {
     const origText = item.region.text;
     let nextText = origText;
+
+    const nameRes = replaceRecipientName(nextText, rng);
+    if (nameRes.match) {
+      nextText = nameRes.nextText;
+      names.push({
+        kind: "name",
+        regionId: item.region.id,
+        originalValue: nameRes.match.original,
+        currentValue: nameRes.match.replaced,
+        prefix: nameRes.match.prefix,
+      });
+    }
 
     const dateRes = replaceDatesWithSystemDate(nextText, now);
     if (dateRes.matches.length > 0) {
@@ -1268,6 +1338,7 @@ export function buildSmartFieldPlan(
       dates,
       times,
       amounts,
+      names,
       linkedWithdrawal: linkedPlan !== null,
     },
     regionTextUpdates,
@@ -1284,6 +1355,7 @@ export function extractCurrentSmartFields(
   const dates: DetectedFieldItem[] = [];
   const times: DetectedFieldItem[] = [];
   const amounts: DetectedFieldItem[] = [];
+  const names: DetectedFieldItem[] = [];
   const dummyDate = new Date(2026, 0, 1, 12, 0, 0);
   const hasExplicitAmount = regions.some(
     (r) => findAmountMatchInText(r.region.text, false) !== null
@@ -1329,6 +1401,18 @@ export function extractCurrentSmartFields(
       });
     });
 
+    const origName = replaceRecipientName(item.region.text, () => 0).match;
+    const curName = replaceRecipientName(item.text, () => 0).match;
+    if (curName) {
+      names.push({
+        kind: "name",
+        regionId: item.region.id,
+        originalValue: origName?.original ?? curName.original,
+        currentValue: curName.original,
+        prefix: curName.prefix,
+      });
+    }
+
     const origAmt = findAmountMatchInText(item.region.text, !hasExplicitAmount);
     const curAmt = findAmountMatchInText(item.text, !hasExplicitAmount);
     if (curAmt) {
@@ -1354,6 +1438,7 @@ export function extractCurrentSmartFields(
     dates,
     times,
     amounts,
+    names,
     linkedWithdrawal: breakdown !== null,
   };
 }

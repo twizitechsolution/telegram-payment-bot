@@ -440,6 +440,41 @@ def _format_amount_cents(
     return whole_str
 
 
+_RECIPIENT_NAMES = (
+    "Aman", "Rohit", "Priya", "Vikas", "Sneha", "Arjun", "Neha", "Deepak",
+    "Pooja", "Karan", "Anjali", "Rohan", "Nisha", "Suresh", "Kavita", "Amit",
+    "Manish", "Ritu", "Sandeep", "Meena", "Aakash", "Divya", "Harsh", "Komal",
+    "Nitin", "Payal", "Rahul", "Simran", "Tarun", "Yash",
+)
+_RECIPIENT_TO_RE = re.compile(
+    r"^\s*(To\s*:?\s*)([A-Za-z][A-Za-z .'-]{1,28})\s*$", re.IGNORECASE
+)
+_NON_NAME_WORDS = {
+    "account", "acc", "ac", "bank", "imps", "neft", "rtgs", "upi",
+    "wallet", "merchant", "user", "customer", "self", "beneficiary",
+    "pay", "payment", "paytm", "phonepe", "gpay", "card",
+}
+
+
+def replace_recipient_name(
+    text: str, rng: random.Random | None = None
+) -> tuple[str, dict[str, str] | None]:
+    """Detect and replace 'To: <Name>' recipient lines with a different realistic Indian name."""
+    m = _RECIPIENT_TO_RE.match(text)
+    if not m:
+        return text, None
+    prefix, orig_name = m.group(1), m.group(2).strip()
+    if ":" not in prefix and len(orig_name.split()) > 2:
+        return text, None
+    lower_words = {w.lower().strip(".,") for w in orig_name.split()}
+    if lower_words & _NON_NAME_WORDS:
+        return text, None
+    r = rng or random
+    candidates = [n for n in _RECIPIENT_NAMES if n.lower() != orig_name.lower()]
+    new_name = r.choice(candidates) if candidates else "Aman"
+    return f"{prefix}{new_name}", {"prefix": prefix.strip(), "original": orig_name, "replaced": new_name}
+
+
 def _generate_linked_withdrawal_cents(
     orig_req_str: str,
     orig_cred_str: str | None,
@@ -448,25 +483,9 @@ def _generate_linked_withdrawal_cents(
 ) -> int:
     r = rng or random
     orig_cents = _parse_amount_cents(orig_req_str) or 3594700
-    dot_idx = orig_req_str.find(".")
-    int_slice = orig_req_str[:dot_idx] if dot_idx >= 0 else orig_req_str
-    int_digits = sum(1 for c in int_slice if c.isdigit())
-
-    min_int = 1 if int_digits <= 1 else 10 ** (int_digits - 1)
-    max_int = min((10 ** max(1, int_digits)) - 1, 49999)
-    if min_int > max_int:
-        min_int = 10000
-    low_bound = min_int
-
-    if orig_cred_str:
-        c_dot = orig_cred_str.find(".")
-        c_slice = orig_cred_str[:c_dot] if c_dot >= 0 else orig_cred_str
-        cred_digits = sum(1 for c in c_slice if c.isdigit())
-        if cred_digits >= int_digits and 0 < fee_rate < 50:
-            cred_min = 1 if cred_digits <= 1 else 10 ** (cred_digits - 1)
-            candidate_low = int(math.ceil(cred_min / (1.0 - fee_rate / 100.0)))
-            if candidate_low <= max_int:
-                low_bound = max(low_bound, candidate_low)
+    # Always generate Requested Amount in realistic [2,000, 49,999] range
+    low_bound = 2000
+    max_int = 49999
 
     preserve_whole_rupees = "." not in orig_req_str or orig_req_str.endswith(".00")
     for _ in range(12):
@@ -475,7 +494,7 @@ def _generate_linked_withdrawal_cents(
         cents = whole * 100 + frac
         if cents != orig_cents:
             return cents
-    return orig_cents
+    return orig_cents if 200000 <= orig_cents < 5000000 else 1250000
 
 
 def classify_payment_category(regions_or_texts: list[Any]) -> str:
@@ -581,6 +600,18 @@ def _find_withdrawal_breakdown(regions: list[dict[str, Any]]) -> dict[str, Any] 
         if lbl is None:
             return None
         if lbl["hasCoords"]:
+            # First check same horizontal row to the right (e.g. Withdrawal History: "Requested Amount   ₹700.00")
+            row_cands: list[tuple[float, dict[str, Any]]] = []
+            for a in amt_entries:
+                if a["id"] in exclude_ids or not a["hasCoords"]:
+                    continue
+                max_h = max(lbl["h"], a["h"], 16.0)
+                if abs(a["cy"] - lbl["cy"]) <= max_h * 0.65 and a["x"] > lbl["x"]:
+                    row_cands.append((abs(a["cy"] - lbl["cy"]) + a["x"] * 0.005, a))
+            if row_cands:
+                row_cands.sort(key=lambda item: item[0])
+                return row_cands[0][1]
+
             cands: list[tuple[float, dict[str, Any]]] = []
             for a in amt_entries:
                 if a["id"] in exclude_ids or not a["hasCoords"]:
@@ -633,7 +664,26 @@ def _find_withdrawal_breakdown(regions: list[dict[str, Any]]) -> dict[str, Any] 
         for a in amt_entries:
             if a["id"] not in used and abs(a["cents"] - req_entry["cents"]) <= 1:
                 primary_entry = a
+                used.add(a["id"])
                 break
+
+    # Withdrawal History layout: top big amount above "To: <Name>" is the final NET CREDITED amount
+    if cred_entry is None and fee_entry is not None:
+        expected_net = req_entry["cents"] - fee_entry["cents"]
+        for a in amt_entries:
+            if a["id"] not in used and abs(a["cents"] - expected_net) <= 200:
+                cred_entry = a
+                used.add(a["id"])
+                break
+        if cred_entry is None and primary_entry is None:
+            above_cands = [
+                a for a in amt_entries
+                if a["id"] not in used and a["hasCoords"] and req_entry["hasCoords"] and a["y"] < req_entry["y"]
+            ]
+            if above_cands:
+                above_cands.sort(key=lambda item: item["y"])
+                cred_entry = above_cands[0]
+                used.add(cred_entry["id"])
 
     roles: dict[str, dict[str, Any]] = {"requested": req_entry}
     if primary_entry is not None:
@@ -835,12 +885,22 @@ def build_smart_field_plan(
     dates: list[dict[str, str]] = []
     times: list[dict[str, str]] = []
     amounts: list[dict[str, str]] = []
+    names: list[dict[str, str]] = []
     updates: dict[str, str] = {}
 
     for reg in regions:
         rid = str(reg["id"])
         orig = str(reg.get("text", ""))
         cur = orig
+
+        cur, n_match = replace_recipient_name(cur, rng=rng)
+        if n_match:
+            names.append({
+                "regionId": rid,
+                "prefix": n_match["prefix"],
+                "original": n_match["original"],
+                "current": n_match["replaced"],
+            })
 
         cur, d_matches = replace_dates_with_system_date(cur, current_dt)
         for m in d_matches:
@@ -992,5 +1052,6 @@ def build_smart_field_plan(
         "dates": dates,
         "times": times,
         "amounts": amounts,
+        "names": names,
         "updates": updates,
     }

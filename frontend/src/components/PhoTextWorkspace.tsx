@@ -51,6 +51,7 @@ import {
   findAmountMatchInText,
   replaceAmountWithRandom,
   replaceDatesWithSystemDate,
+  replaceRecipientName,
   replaceTimesWithSystemTime,
   type DetectedFieldItem,
 } from "@/lib/smartFields";
@@ -728,6 +729,7 @@ export default function PhoTextWorkspace() {
     const nextOverrides = new Map<string, string>();
     for (const item of targetSlot.regionsRef.current) {
       let next = item.text;
+      next = replaceRecipientName(next, Math.random).nextText;
       const dRes = replaceDatesWithSystemDate(next, appNow);
       next = dRes.nextText;
       next = replaceTimesWithSystemTime(
@@ -812,6 +814,23 @@ export default function PhoTextWorkspace() {
     if (res.match) {
       await slot.activateRegion(regionId, {
         overrideText: res.nextText,
+        silentFocus: false,
+      });
+      slot.setSelectedId(regionId);
+    }
+  };
+
+  const handleRandomizeName = async (
+    regionId: string,
+    slotName: "app" | "withdrawal" = "app"
+  ) => {
+    const slot = slotName === "withdrawal" ? withdrawalSlot : appSlot;
+    const target = slot.regionsRef.current.find((r) => r.region.id === regionId);
+    if (!target) return;
+    const nRes = replaceRecipientName(target.text, Math.random);
+    if (nRes.match) {
+      await slot.activateRegion(regionId, {
+        overrideText: nRes.nextText,
         silentFocus: false,
       });
       slot.setSelectedId(regionId);
@@ -1356,6 +1375,7 @@ export default function PhoTextWorkspace() {
       dates: DetectedFieldItem[];
       times: DetectedFieldItem[];
       amounts: DetectedFieldItem[];
+      names?: DetectedFieldItem[];
       linkedWithdrawal?: boolean;
     },
     currentSelectedId: string | null,
@@ -1501,6 +1521,45 @@ export default function PhoTextWorkspace() {
           ))
         )}
       </div>
+
+      {(fields.names?.length ?? 0) > 0 && (
+        <div className="smart-field-block">
+          <h3 className="smart-field-heading">
+            <span>Recipient (To:)</span>
+          </h3>
+          {(fields.names ?? []).map((n, idx) => (
+            <div key={`${slotName}-${n.regionId}-n-${idx}`} className="smart-field-row">
+              <button
+                type="button"
+                className={`smart-field-btn ${
+                  isCurrentSlot && currentSelectedId === n.regionId ? "active" : ""
+                }`}
+                onClick={() => {
+                  const s = slotName === "withdrawal" ? withdrawalSlot : appSlot;
+                  s.focusRegion(n.regionId);
+                }}
+              >
+                <span className="smart-field-val">
+                  {n.prefix ? `${n.prefix} ` : ""}
+                  {n.currentValue}
+                </span>
+                {n.originalValue !== n.currentValue && (
+                  <span className="smart-field-orig">was {n.originalValue}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Randomize recipient name"
+                title="Generate new recipient name"
+                onClick={() => void handleRandomizeName(n.regionId, slotName)}
+              >
+                <Shuffle size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 
