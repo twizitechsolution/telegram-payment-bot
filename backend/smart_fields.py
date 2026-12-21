@@ -444,8 +444,23 @@ _RECIPIENT_NAMES = (
     "Aman", "Rohit", "Priya", "Vikas", "Sneha", "Arjun", "Neha", "Deepak",
     "Pooja", "Karan", "Anjali", "Rohan", "Nisha", "Suresh", "Kavita", "Amit",
     "Manish", "Ritu", "Sandeep", "Meena", "Aakash", "Divya", "Harsh", "Komal",
-    "Nitin", "Payal", "Rahul", "Simran", "Tarun", "Yash",
+    "Nitin", "Payal", "Rahul", "Simran", "Tarun", "Yash", "Abhishek", "Aditi",
+    "Ajay", "Akash", "Alok", "Ananya", "Anil", "Ankita", "Ankur", "Anu",
+    "Archana", "Arvind", "Asha", "Ashish", "Ayush", "Bhavna", "Chetan", "Darshan",
+    "Deepika", "Dev", "Dheeraj", "Dinesh", "Ekta", "Gaurav", "Geeta", "Gopal",
+    "Hemant", "Hitesh", "Isha", "Jatin", "Jyoti", "Kajal", "Kamal", "Kapil",
+    "Kartik", "Kiran", "Kishore", "Kunal", "Lakshmi", "Lokesh", "Madhu", "Mahesh",
+    "Mamta", "Manoj", "Mayank", "Mohit", "Mukesh", "Nandini", "Naveen", "Neelam",
+    "Nikhil", "Nirmal", "Pankaj", "Paras", "Pawan", "Pradeep", "Prakash", "Pranav",
+    "Prashant", "Pratik", "Preeti", "Puneet", "Rachna", "Rajesh", "Rakesh", "Ramesh",
+    "Rani", "Ravi", "Rekha", "Rishabh", "Ritika", "Sachin", "Sagar", "Sahil",
+    "Sameer", "Sanjay", "Santosh", "Sapna", "Sarita", "Saurabh", "Seema", "Shalini",
+    "Shankar", "Shivam", "Shruti", "Shubham", "Sonal", "Sonu", "Sumit", "Sunil",
+    "Sunita", "Suraj", "Swati", "Tanvi", "Tushar", "Umesh", "Varun", "Vijay",
+    "Vinay", "Vinod", "Vishal", "Vivek", "Yogesh",
 )
+_NAME_DECK: list[str] = []
+_LAST_PICKED_NAME: str = ""
 _RECIPIENT_TO_RE = re.compile(
     r"^\s*(To\s*:?\s*)([A-Za-z][A-Za-z .'-]{1,28})\s*$", re.IGNORECASE
 )
@@ -459,7 +474,8 @@ _NON_NAME_WORDS = {
 def replace_recipient_name(
     text: str, rng: random.Random | None = None
 ) -> tuple[str, dict[str, str] | None]:
-    """Detect and replace 'To: <Name>' recipient lines with a different realistic Indian name."""
+    """Detect and replace 'To: <Name>' recipient lines with a unique Indian name (non-repeating shuffled deck)."""
+    global _NAME_DECK, _LAST_PICKED_NAME
     m = _RECIPIENT_TO_RE.match(text)
     if not m:
         return text, None
@@ -470,8 +486,18 @@ def replace_recipient_name(
     if lower_words & _NON_NAME_WORDS:
         return text, None
     r = rng or random
-    candidates = [n for n in _RECIPIENT_NAMES if n.lower() != orig_name.lower()]
-    new_name = r.choice(candidates) if candidates else "Aman"
+    if not _NAME_DECK:
+        _NAME_DECK = list(_RECIPIENT_NAMES)
+        r.shuffle(_NAME_DECK)
+        if len(_NAME_DECK) > 1 and _LAST_PICKED_NAME and _NAME_DECK[0].lower() == _LAST_PICKED_NAME.lower():
+            _NAME_DECK[0], _NAME_DECK[-1] = _NAME_DECK[-1], _NAME_DECK[0]
+    pick_idx = 0
+    for idx, cand in enumerate(_NAME_DECK):
+        if cand.lower() != orig_name.lower() and cand.lower() != _LAST_PICKED_NAME.lower():
+            pick_idx = idx
+            break
+    new_name = _NAME_DECK.pop(pick_idx)
+    _LAST_PICKED_NAME = new_name
     return f"{prefix}{new_name}", {"prefix": prefix.strip(), "original": orig_name, "replaced": new_name}
 
 

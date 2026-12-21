@@ -21,8 +21,23 @@ const RECIPIENT_NAMES = [
   "Aman", "Rohit", "Priya", "Vikas", "Sneha", "Arjun", "Neha", "Deepak",
   "Pooja", "Karan", "Anjali", "Rohan", "Nisha", "Suresh", "Kavita", "Amit",
   "Manish", "Ritu", "Sandeep", "Meena", "Aakash", "Divya", "Harsh", "Komal",
-  "Nitin", "Payal", "Rahul", "Simran", "Tarun", "Yash",
+  "Nitin", "Payal", "Rahul", "Simran", "Tarun", "Yash", "Abhishek", "Aditi",
+  "Ajay", "Akash", "Alok", "Ananya", "Anil", "Ankita", "Ankur", "Anu",
+  "Archana", "Arvind", "Asha", "Ashish", "Ayush", "Bhavna", "Chetan", "Darshan",
+  "Deepika", "Dev", "Dheeraj", "Dinesh", "Ekta", "Gaurav", "Geeta", "Gopal",
+  "Hemant", "Hitesh", "Isha", "Jatin", "Jyoti", "Kajal", "Kamal", "Kapil",
+  "Kartik", "Kiran", "Kishore", "Kunal", "Lakshmi", "Lokesh", "Madhu", "Mahesh",
+  "Mamta", "Manoj", "Mayank", "Mohit", "Mukesh", "Nandini", "Naveen", "Neelam",
+  "Nikhil", "Nirmal", "Pankaj", "Paras", "Pawan", "Pradeep", "Prakash", "Pranav",
+  "Prashant", "Pratik", "Preeti", "Puneet", "Rachna", "Rajesh", "Rakesh", "Ramesh",
+  "Rani", "Ravi", "Rekha", "Rishabh", "Ritika", "Sachin", "Sagar", "Sahil",
+  "Sameer", "Sanjay", "Santosh", "Sapna", "Sarita", "Saurabh", "Seema", "Shalini",
+  "Shankar", "Shivam", "Shruti", "Shubham", "Sonal", "Sonu", "Sumit", "Sunil",
+  "Sunita", "Suraj", "Swati", "Tanvi", "Tushar", "Umesh", "Varun", "Vijay",
+  "Vinay", "Vinod", "Vishal", "Vivek", "Yogesh",
 ];
+let nameDeck: string[] = [];
+let lastPickedName = "";
 const RECIPIENT_TO_RE = /^\s*(To\s*:?\s*)([A-Za-z][A-Za-z .'-]{1,28})\s*$/i;
 const NON_NAME_WORDS = new Set([
   "account", "acc", "ac", "bank", "imps", "neft", "rtgs", "upi",
@@ -45,8 +60,26 @@ export function replaceRecipientName(
   if (words.some((w) => NON_NAME_WORDS.has(w))) {
     return { nextText: text, match: null };
   }
-  const cands = RECIPIENT_NAMES.filter((n) => n.toLowerCase() !== origName.toLowerCase());
-  const newName = cands[Math.floor(rng() * cands.length)] ?? "Aman";
+  if (nameDeck.length === 0) {
+    nameDeck = [...RECIPIENT_NAMES];
+    for (let i = nameDeck.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [nameDeck[i], nameDeck[j]] = [nameDeck[j], nameDeck[i]];
+    }
+    if (nameDeck.length > 1 && lastPickedName && nameDeck[0].toLowerCase() === lastPickedName.toLowerCase()) {
+      [nameDeck[0], nameDeck[nameDeck.length - 1]] = [nameDeck[nameDeck.length - 1], nameDeck[0]];
+    }
+  }
+  let pickIdx = 0;
+  for (let i = 0; i < nameDeck.length; i++) {
+    const c = nameDeck[i].toLowerCase();
+    if (c !== origName.toLowerCase() && c !== lastPickedName.toLowerCase()) {
+      pickIdx = i;
+      break;
+    }
+  }
+  const [newName] = nameDeck.splice(pickIdx, 1);
+  lastPickedName = newName;
   return {
     nextText: `${prefix}${newName}`,
     match: { prefix: prefix.trim(), original: origName, replaced: newName },
